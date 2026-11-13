@@ -47,8 +47,8 @@
 
   // ---------- 状態 ----------
   let audioCtx = null;
-  let mediaStream = null, recorder = null, chunks = [];
-  let micSource = null, pcmMode = false, pcmProc = null, pcmZero = null, pcmChunks = [], pcmRate = 0, pcmFrames = 0;
+  let mediaStream = null;
+  let micSource = null;
   let analyser = null, liveRAF = 0;
   let recStartTime = 0, timerRAF = 0;
   let wakeLock = null;
@@ -154,8 +154,7 @@
   let unsaved = false; // まだ保存していない録音があるか
   recBtn.addEventListener('click', () => {
     if (isRecording()) {
-      const el = (performance.now() - recStartTime) / 1000;
-      if (el > 10 && !confirm('録音を止めますか？')) return; // うっかり停止を防ぐ
+      if (recTime() > 10 && !confirm('録音を止めますか？')) return; // うっかり停止を防ぐ
       stopRecording();
     } else if (capturePending) cancelCountIn();
     else {
@@ -164,11 +163,21 @@
     }
   });
 
+  // 録音エンジン（lib/recorder.js）。長時間でも止まらない・落ちても消えない
+  const REC = window.HibikiRecorder;
+  const LONG_EDIT_SEC = window.__hibikiLongEditSec || 30 * 60; // これより長い高音質録音は、編集用だけ音を軽くする（元の音質は別に残す）
+  let recEng = null, recActive = false, recConstraints = null, watchdog = 0, reconnecting = false, warnedStorage = false;
+  let lastRec = null; // 直前の録音（元の音質で保存・復元用）
+  const recTime = () => (recEng ? recEng.seconds() : 0);
+
+  async function getMic(constraints) {
+    return navigator.mediaDevices.getUserMedia({ audio: constraints });
+  }
   async function startRecording() {
     stopPreview();
     stopTunerOnly();
     const ctx = getCtx(); // await より前（タップの直後）に作る
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       toast(location.protocol === 'file:' ? 'https のページで開いてください' : 'このブラウザは録音に対応していません', 'err');
       return;
     }
@@ -184,7 +193,7 @@
             googHighpassFilter: false, googTypingNoiseDetection: false, googAudioMirroring: false
           }
         : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: withMic(audioConstraints) });
+      mediaStream = await getMic(withMic(audioConstraints));
       // 車のBluetoothなどで「通話」扱いになるのを避け、内蔵マイクを優先して録り直す
       if (!micId) {
         await refreshMics();
@@ -193,22 +202,18 @@
         if (track && isBT(track.label) && builtin) {
           mediaStream.getTracks().forEach(t => t.stop());
           audioConstraints.deviceId = { exact: builtin.deviceId };
-          mediaStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+          mediaStream = await getMic(audioConstraints);
         }
       } else { refreshMics(); }
+      recConstraints = withMic(Object.assign({}, audioConstraints));
     } catch (e) {
       toast('マイクを使用できません（ブラウザの設定で許可してください）', 'err');
       statusEl.textContent = 'マイクへのアクセスが許可されていません';
       return;
     }
-    micSource = ctx.createMediaStreamSource(mediaStream);
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = 2048; // チューナーの精度のため大きめ
-    micSource.connect(analyser);
-    // 電話の着信などでマイクが切れたら録音を止める
-    mediaStream.getAudioTracks().forEach(t => t.addEventListener('ended', () => {
-      if (isRecording()) stopRecording();
-    }));
+    hookMic(ctx);
+    // 前の録音の途中保存は片付ける（録音中に落ちたものは、復元するまで残す）
+    REC.pending().then(list => list.forEach(m => { if (m.state === 'stopped') REC.discard(m.sid); })).catch(() => {});
 
     markers = [];
     nameDate = new Date(); nameEdited = false;
@@ -235,26 +240,46 @@
       beginCapture();
     }
   }
+  // マイクを音量メーターにつなぎ、切れたときは自動でつなぎ直す
+  function hookMic(ctx) {
+    micSource = ctx.createMediaStreamSource(mediaStream);
+    if (!analyser) { analyser = ctx.createAnalyser(); analyser.fftSize = 2048; } // チューナーの精度のため大きめ
+    micSource.connect(analyser);
+    mediaStream.getAudioTracks().forEach(t => t.addEventListener('ended', () => { if (recActive) reconnectMic('マイクが切れました'); }));
+  }
+  // 電話・Bluetoothの切断などでマイクが止まったら、録音を続けたままつなぎ直す
+  async function reconnectMic(why) {
+    if (reconnecting || !recActive) return;
+    reconnecting = true;
+    statusEl.textContent = `⚠️ ${why}。つなぎ直しています…`;
+    for (let i = 0; i < 4 && recActive; i++) {
+      try {
+        const ctx = getCtx();
+        const st = await getMic(recConstraints || {});
+        try { if (micSource) micSource.disconnect(); } catch (_) {}
+        if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = st; hookMic(ctx);
+        recEng.reconnect(recEng.kind === 'pcm' ? micSource : mediaStream);
+        statusEl.textContent = '● 録音中… もう一度押すと停止';
+        toast('マイクをつなぎ直しました（録音は続いています）', 'ok');
+        reconnecting = false; return;
+      } catch (_) { await new Promise(r => setTimeout(r, 1500)); }
+    }
+    reconnecting = false;
+    if (recActive) { toast('マイクにつなげないので、ここまでで録音を止めました（録れた分は残っています）', 'err'); stopRecording(); }
+  }
 
-  function beginCapture() {
+  async function beginCapture() {
     if (!mediaStream) return;
     capturePending = false;
-    chunks = [];
-    if (hifi) {
-      // 高音質＝リニアPCMで録音（圧縮も音量自動調整もなし）
-      startPcmCapture();
-    } else {
-      // 軽量＝圧縮録音（ファイル小さめ）
-      const opts = {};
-      const types = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'];
-      for (const t of types) { if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) { opts.mimeType = t; break; } }
-      opts.audioBitsPerSecond = 64000;
-      try { recorder = new MediaRecorder(mediaStream, opts); }
-      catch (_) { recorder = new MediaRecorder(mediaStream); }
-      recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-      recorder.onstop = onRecordingStopped;
-      recorder.start(1000);
-    }
+    const ctx = getCtx(), name = sanitize(nameInput.value) || defaultName();
+    const onProblem = (kind) => {
+      if (kind === 'storage' && !warnedStorage) { warnedStorage = true; toast('端末の空きが少ないため、途中保存（もしもの時の復元用）を止めました。録音は続いています', 'err'); }
+    };
+    recEng = hifi ? REC.createPcm({ ctx, source: micSource, name, onProblem }) : REC.createMedia({ stream: mediaStream, name, onProblem });
+    checkStorage(ctx.sampleRate);
+    await recEng.start();
+    recActive = true; pcmParts = 0; pcmPartBase = name;
     recStartTime = performance.now();
     statusEl.textContent = '● 録音中… もう一度押すと停止';
     markBtn.classList.remove('hidden');
@@ -262,6 +287,36 @@
     markersEl.classList.add('hidden');
     tickTimer();
     drawLive();
+    startWatchdog();
+  }
+
+  // 端末の空きを確かめる。少ないときは、どのくらい録れるかを前もって知らせる
+  async function checkStorage(rate) {
+    try {
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // 勝手に消されないようにお願い
+      if (!navigator.storage || !navigator.storage.estimate) return;
+      const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+      const free = quota - usage, perMin = (hifi ? rate * 2 : 8000) * 60; // 高音質は1分あたり約5.8MB
+      const minutes = Math.floor(free / perMin);
+      if (quota && minutes < 60) toast(`端末の空きが少なめです（もしもの時の途中保存は約${Math.max(0, minutes)}分まで）。録音そのものは続けられます`, 'err');
+    } catch (_) {}
+  }
+  // 1秒ごとに「録音がちゃんと進んでいるか」を見張る
+  function startWatchdog() {
+    clearInterval(watchdog);
+    let warned = false;
+    watchdog = setInterval(() => {
+      if (!recActive || !recEng) return;
+      const ctx = getCtx();
+      if (ctx.state !== 'running') { ctx.resume().catch(() => {}); statusEl.textContent = '⚠️ 録音が一時止まっています（電話やほかのアプリ）。再開を待っています…'; warned = true; return; }
+      const quiet = performance.now() - recEng.lastDataAt;
+      if (quiet > 2500) {
+        statusEl.textContent = '⚠️ マイクから音が届いていません…'; warned = true;
+        if (quiet > 6000) reconnectMic('マイクから音が届きません');
+      } else if (warned && !reconnecting) { warned = false; statusEl.textContent = '● 録音中… もう一度押すと停止'; }
+      // 「10分ごとに区切る」設定のときだけ、保存一覧へ自動保存
+      if (splitLong && recEng.kind === 'pcm' && recEng.partFrames() >= PART_SEC * recEng.rate) flushPcmPart();
+    }, 1000);
   }
 
   function cancelCountIn() {
@@ -275,11 +330,11 @@
     keepScreenOn(false);
   }
 
-  function isRecording() { return pcmMode || (recorder && recorder.state === 'recording'); }
-  function stopRecording() {
-    if (pcmMode) stopPcmCapture();
-    else if (recorder && recorder.state !== 'inactive') recorder.stop();
-    if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+  function isRecording() { return recActive; }
+  async function stopRecording() {
+    if (!recActive) return;
+    recActive = false;
+    clearInterval(watchdog);
     cancelAnimationFrame(timerRAF);
     cancelAnimationFrame(liveRAF);
     recBtn.classList.remove('recording');
@@ -292,22 +347,43 @@
     keepScreenOn(false);
     setAudioSession('playback');
     clearLive();
+    const res = await recEng.stop();
+    if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+    try { if (micSource) micSource.disconnect(); } catch (_) {}
+    if (res.kind === 'pcm') await finishPcm(res); else await finishMedia(res);
   }
 
   function tickTimer() {
-    timerEl.textContent = fmtTimer((performance.now() - recStartTime) / 1000);
+    timerEl.textContent = fmtTimer(recTime());
     timerRAF = requestAnimationFrame(tickTimer);
   }
 
   // 録音中に印をつける
   markBtn.addEventListener('click', () => {
     if (!isRecording()) return;
-    const t = (performance.now() - recStartTime) / 1000;
+    const t = recTime();
     markers.push(t);
     vibrate(20);
     markBtn.textContent = `🚩 印をつけた（${markers.length}個）`;
     toast(`印 ${markers.length}：${fmtTime(t)}`, 'ok');
   });
+
+  // 画面を離れている間に録音が止まっていたら、知らせて印を付ける
+  let hiddenAt = null;
+  document.addEventListener('visibilitychange', () => {
+    if (!recActive || !recEng) return;
+    if (document.visibilityState === 'hidden') { hiddenAt = { wall: performance.now(), sec: recTime() }; return; }
+    getCtx();
+    if (!hiddenAt) return;
+    const away = (performance.now() - hiddenAt.wall) / 1000, got = recTime() - hiddenAt.sec;
+    if (recEng.kind === 'pcm' && away - got > 2) {
+      markers.push(hiddenAt.sec);
+      toast(`画面を離れていた約${Math.round(away - got)}秒のあいだ、録音が止まっていました。その場所に印を付けました`, 'err');
+    }
+    hiddenAt = null;
+  });
+  // 録音中にページを閉じようとしたら確認する
+  window.addEventListener('beforeunload', (e) => { if (recActive) { e.preventDefault(); e.returnValue = ''; } });
 
   let liveData = null, liveFloat = null, tunerFrame = 0;
   // 録音中の音量を、右から左へ流れる棒グラフで表示（音声メモ風）
@@ -373,49 +449,31 @@
     }
   }
 
-  // リニアPCM録音（無圧縮・音量自動調整なし）
-  const PART_SEC = window.__hibikiPartSec || 600; // 「区切る」設定をオンにしたときだけ、10分ごとに保存一覧へ自動保存
+  // 「10分ごとに区切って保存」（設定でオンにしたときだけ）
+  const PART_SEC = window.__hibikiPartSec || 600;
   let splitLong = loadPref('splitLong', '0') === '1'; // ふだんは区切らず、最後まで1つの録音にする
   let pcmParts = 0, pcmPartBase = '';
-  function startPcmCapture() {
-    const ctx = getCtx();
-    pcmMode = true; pcmChunks = []; pcmFrames = 0; pcmRate = ctx.sampleRate; pcmParts = 0;
-    pcmPartBase = sanitize(nameInput.value) || defaultName();
-    pcmProc = ctx.createScriptProcessor(8192, 1, 1);
-    pcmZero = ctx.createGain(); pcmZero.gain.value = 0; // 自分の声が返らないよう無音で経由
-    pcmProc.onaudioprocess = (e) => {
-      if (!pcmMode) return;
-      const d = e.inputBuffer.getChannelData(0), q = new Int16Array(d.length);
-      for (let i = 0; i < d.length; i++) { let v = d[i]; v = v < -1 ? -1 : v > 1 ? 1 : v; q[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
-      pcmChunks.push(q); pcmFrames += q.length;
-      if (splitLong && pcmFrames >= PART_SEC * pcmRate) flushPcmPart(); // 区切る設定のときだけ
-    };
-    micSource.connect(pcmProc); pcmProc.connect(pcmZero); pcmZero.connect(ctx.destination);
-  }
-  // 16bit PCM の塊から WAV を作る（コピーなしで速い）
-  function wavFromInt16(chunks, frames, sr) {
-    const h = new DataView(new ArrayBuffer(44)), w = (o, t) => { for (let i = 0; i < t.length; i++) h.setUint8(o + i, t.charCodeAt(i)); };
-    w(0, 'RIFF'); h.setUint32(4, 36 + frames * 2, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true);
-    h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, sr, true); h.setUint32(28, sr * 2, true);
-    h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, frames * 2, true);
-    return new Blob([h.buffer, ...chunks], { type: 'audio/wav' });
-  }
   function flushPcmPart() {
-    const chunks = pcmChunks, frames = pcmFrames;
-    pcmChunks = []; pcmFrames = 0; pcmParts++;
-    const name = `${pcmPartBase}_part${pcmParts}.wav`, blob = wavFromInt16(chunks, frames, pcmRate);
+    const segs = recEng.cutPart(); pcmParts++;
+    const name = `${pcmPartBase}_part${pcmParts}.wav`, blob = REC.wavFromSegs(segs, recEng.rate);
     setTimeout(async () => { await libAdd(name, blob); renderLibrary(); }, 0);
-    toast(`長い録音なので ${pcmParts} つ目（10分）を保存一覧に自動保存しました`, 'ok');
+    toast(`${pcmParts} つ目（10分）を保存一覧に自動保存しました`, 'ok');
   }
-  function stopPcmCapture() {
-    pcmMode = false;
-    try { micSource.disconnect(pcmProc); } catch (_) {}
-    try { pcmProc.disconnect(); } catch (_) {}
-    try { pcmZero.disconnect(); } catch (_) {}
-    const buf = getCtx().createBuffer(1, Math.max(1, pcmFrames), pcmRate);
-    const out = buf.getChannelData(0); let o = 0;
-    for (const c of pcmChunks) { for (let i = 0; i < c.length && o < out.length; i++) out[o++] = c[i] / 0x8000; }
-    pcmChunks = [];
+
+  // 高音質（PCM）の録音を編集できる形にする
+  async function finishPcm(res) {
+    const sec = res.segs.reduce((a, b) => a + (b.size >> 1), 0) / res.rate;
+    const reduce = sec > LONG_EDIT_SEC && res.rate > 24000 ? 2 : 1;
+    let buf;
+    try {
+      if (sec > 60) busy('🎧 録音を読み込んでいます…', 0);
+      buf = await REC.bufferFromSegs(getCtx(), res.segs, res.rate, reduce, (p) => { if (sec > 60) busy('🎧 録音を読み込んでいます…', p); });
+    } catch (e) {
+      busy(false); statusEl.textContent = '録音の読み込みに失敗しました（もしもの時の復元から戻せます）';
+      toast('録音の読み込みに失敗しました。次に開いたとき「復元」できます', 'err'); return;
+    }
+    busy(false);
+    lastRec = { sid: res.sid, kind: 'pcm', segs: res.segs, rate: res.rate, reduced: reduce > 1 };
     if (pcmParts > 0) {
       // 最後の区間だけを編集用に。印もこの区間の時刻に合わせる
       const off = pcmParts * PART_SEC;
@@ -423,26 +481,38 @@
       nameInput.value = `${pcmPartBase}_part${pcmParts + 1}`; nameEdited = true;
       toast(`前の ${pcmParts} 区間は保存一覧にあります。ここには最後の区間が出ています`, 'ok');
     }
-    finalizeRecording(buf).then(() => { if (audioBuffer) onRecorded(); });
-  }
-
-  async function onRecordingStopped() {
-    const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-    chunks = [];
-    let decoded;
-    try {
-      const arr = await blob.arrayBuffer();
-      decoded = await new Promise((res, rej) => {
-        const p = getCtx().decodeAudioData(arr, res, rej); // 古い Safari はコールバック形式
-        if (p && p.then) p.then(res, rej);
-      });
-    } catch (e) {
-      statusEl.textContent = '音声の読み込みに失敗しました';
-      toast('音声の解析に失敗しました', 'err');
-      return;
-    }
-    await finalizeRecording(decoded);
+    await finalizeRecording(buf);
+    if (reduce > 1) toast('とても長い録音なので、編集用だけ音を軽くしました。元の音質のまま全体を保存することもできます', 'ok');
     if (audioBuffer) onRecorded();
+    afterFinalize(res.sid);
+  }
+  // 圧縮（軽量モード）の録音を編集できる形にする。マイクをつなぎ直した場合は複数パートをつなげる
+  async function finishMedia(res) {
+    const parts = [];
+    res.segs.forEach(s => { (parts[s.part] = parts[s.part] || []).push(s.blob); });
+    const ctx = getCtx(), bufs = [];
+    try {
+      for (const p of parts.filter(Boolean)) {
+        const arr = await new Blob(p, { type: res.mime || p[0].type }).arrayBuffer();
+        bufs.push(await new Promise((ok, ng) => { const pr = ctx.decodeAudioData(arr, ok, ng); if (pr && pr.then) pr.then(ok, ng); }));
+      }
+    } catch (e) {
+      statusEl.textContent = '音声の読み込みに失敗しました（もしもの時の復元から戻せます）';
+      toast('音声の解析に失敗しました。次に開いたとき「復元」できます', 'err'); return;
+    }
+    let buf = bufs[0];
+    if (bufs.length > 1) {
+      const len = bufs.reduce((a, b) => a + b.length, 0); buf = ctx.createBuffer(1, len, bufs[0].sampleRate);
+      let o = 0; for (const b of bufs) { buf.getChannelData(0).set(b.getChannelData(0), o); o += b.length; }
+    }
+    lastRec = { sid: res.sid, kind: 'media', reduced: false };
+    await finalizeRecording(buf);
+    if (audioBuffer) onRecorded();
+    afterFinalize(res.sid);
+  }
+  // 編集の自動保存ができた短い録音は、途中保存（復元用）を片付けて端末の容量を空ける
+  async function afterFinalize(sid) {
+    if (await saveState()) REC.discard(sid);
   }
 
   // 録音データを受け取って編集できる状態にする（PCM/圧縮 共通）
@@ -1198,6 +1268,73 @@
     vibrate(30);
     showSavedPop(name, true);
   }
+
+  // ---------- 🛟 途中で止まった録音の復元（録音エンジンの途中保存から） ----------
+  const recoverBar = $('recoverBar');
+  let recoverMeta = null;
+  async function checkRecover() {
+    let list = []; try { list = await REC.pending(); } catch (_) {}
+    // 今まさに使っている録音は対象外
+    list = list.filter(m => !(lastRec && lastRec.sid === m.sid));
+    recoverMeta = list[0] || null;
+    if (!recoverMeta) { recoverBar.classList.add('hidden'); return; }
+    const d = new Date(recoverMeta.startedAt), when = `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const len = recoverMeta.kind === 'pcm' && recoverMeta.frames ? `・${fmtTime(recoverMeta.frames / recoverMeta.rate)}` : '';
+    $('recoverText').textContent = recoverMeta.state === 'recording'
+      ? `⚠️ 録音中に止まってしまった録音があります（${when}開始${len}）`
+      : `🛟 保存前の長い録音が残っています（${when}開始${len}）`;
+    recoverBar.classList.remove('hidden');
+  }
+  $('recoverBtn').addEventListener('click', async () => {
+    const m = recoverMeta; if (!m) return;
+    if (isRecording()) { toast('録音を止めてから復元してね', 'err'); return; }
+    if (unsaved && audioBuffer && !confirm('まだ保存していない録音があります。\n復元すると、今の録音は置き換わります。\n復元しますか？')) return;
+    const ctx = getCtx();
+    busy('🛟 録音を復元しています…', 0);
+    try {
+      const a = await REC.assemble(m.sid);
+      if (!a) throw new Error('none');
+      const base = (m.name || defaultName()) + '_復元';
+      let buf, savedAs;
+      if (a.wav) {
+        savedAs = await uniqueName(base, '.wav'); await libAdd(savedAs, a.wav); // まず保存一覧に入れて、確実に残す
+        const sec = a.frames / m.rate, reduce = sec > LONG_EDIT_SEC && m.rate > 24000 ? 2 : 1;
+        buf = await REC.bufferFromSegs(ctx, a.blobs, m.rate, reduce, (p) => busy('🛟 録音を復元しています…', p));
+        lastRec = { sid: m.sid, kind: 'pcm', segs: a.blobs, rate: m.rate, reduced: reduce > 1 };
+      } else {
+        const bufs = [];
+        for (let i = 0; i < a.parts.length; i++) {
+          const ext = /mp4/.test(a.parts[i].type) ? '.m4a' : /ogg/.test(a.parts[i].type) ? '.ogg' : '.webm';
+          savedAs = await uniqueName(base + (a.parts.length > 1 ? `_${i + 1}` : ''), ext); await libAdd(savedAs, a.parts[i]);
+          try { const arr = await a.parts[i].arrayBuffer(); bufs.push(await new Promise((ok, ng) => { const pr = ctx.decodeAudioData(arr, ok, ng); if (pr && pr.then) pr.then(ok, ng); })); } catch (_) {}
+        }
+        if (!bufs.length) throw new Error('decode');
+        const len = bufs.reduce((x, b) => x + b.length, 0); buf = ctx.createBuffer(1, len, bufs[0].sampleRate);
+        let o = 0; for (const b of bufs) { buf.getChannelData(0).set(b.getChannelData(0), o); o += b.length; }
+        lastRec = { sid: m.sid, kind: 'media', reduced: false };
+      }
+      busy(false);
+      markers = []; nameInput.value = base; nameEdited = true;
+      await finalizeRecording(buf);
+      renderLibrary(); markSaved(savedAs);
+      await REC.discard(m.sid);
+      recoverBar.classList.add('hidden');
+      toast('録音を復元して、保存一覧にも入れました', 'ok');
+      checkRecover();
+    } catch (e) { busy(false); toast('復元できませんでした', 'err'); }
+  });
+  $('recoverDiscard').addEventListener('click', async () => {
+    if (!recoverMeta || !confirm('この録音を消しますか？\n元に戻せません。')) return;
+    await REC.discard(recoverMeta.sid); checkRecover();
+  });
+  // 長い録音を、元の音質（無圧縮WAV）のまま全体保存
+  $('saveOrig').addEventListener('click', async () => {
+    if (!lastRec || !lastRec.segs) return;
+    const blob = REC.wavFromSegs(lastRec.segs, lastRec.rate), name = await uniqueName(sanitize(nameInput.value) || defaultName(), '.wav');
+    downloadBlob(blob, name); lastSavedId = await libAdd(name, blob); renderLibrary();
+    showSavedPop(name + '（元の音質）', true);
+  });
+
   // ---------- 保存したかどうかの表示 ----------
   let savedSig = null, savedName = '', lastSavedId = null;
   const curSig = () => audioBuffer ? { b: audioBuffer, s: Math.round(selStart * 100), e: Math.round(selEnd * 100) } : null;
@@ -1208,6 +1345,7 @@
     const has = !!audioBuffer, ok = has && isSavedNow();
     unsaved = has && !ok;
     st.className = 'save-state ' + (ok ? 'saved' : 'unsaved');
+    $('saveOrig').classList.toggle('hidden', !(has && lastRec && lastRec.reduced));
     st.querySelector('.ss-ico').textContent = ok ? '✓' : '●';
     st.querySelector('.ss-txt').textContent = ok ? `保存ずみ：${savedName}` : (savedSig && savedSig.b === audioBuffer ? '変更があります（まだ保存していません）' : 'まだ保存していません');
     saveBtn.textContent = ok ? '✓ 保存ずみ（もう一度保存）' : (canShareFiles ? '💾 保存' : '💾 保存する');
@@ -1548,16 +1686,17 @@
   }
   async function saveState() {
     try {
-      if (!audioBuffer) return;
+      if (!audioBuffer) return false;
+      if (audioBuffer.duration > 600) return false; // 10分を超える録音は、録音エンジンの途中保存で守る（ここで全部を変換すると重い）
       const wav = encodeWav(audioBuffer, 0, audioBuffer.duration);
-      if (wav.size > 80 * 1024 * 1024) return; // 大きすぎる録音は自動保存しない
       const db = await openDB();
       await new Promise((res, rej) => {
         const tx = db.transaction(STORE, 'readwrite');
         tx.objectStore(STORE).put({ wav, markers: markers.slice(), name: nameInput.value, at: Date.now() }, 'last');
         tx.oncomplete = res; tx.onerror = () => rej(tx.error);
       });
-    } catch (_) {}
+      return true;
+    } catch (_) { return false; }
   }
   async function loadState() {
     try {
@@ -1605,8 +1744,7 @@
     try { const db = await openDB(); db.transaction(LIB, 'readwrite').objectStore(LIB).delete(id); } catch (_) {}
   }
   // 名前がすでにライブラリにあれば _2, _3 … を付けて重複を避ける
-  async function uniqueName(base) {
-    const ext = curExt();
+  async function uniqueName(base, ext = curExt()) {
     const items = await libAll();
     const used = new Set(items.map(x => x.name));
     if (!used.has(base + ext)) return base + ext;
@@ -1660,6 +1798,7 @@
 
   // 保存一覧の録音を編集画面で開く
   async function openInEditor(it) {
+    lastRec = null;
     if (isRecording()) return;
     if (unsaved && audioBuffer && !confirm('まだ保存していない録音があります。\n開くと、今の録音は置き換わります。\n開きますか？')) return;
     stopPreview();
@@ -1723,6 +1862,7 @@
   });
 
   restoreBtn.addEventListener('click', async () => {
+    lastRec = null;
     const st = await loadState();
     if (!st) { restoreBar.classList.add('hidden'); return; }
     try {
@@ -3710,6 +3850,7 @@
   applyWall();
   applyLook();
   renderMy();
+  checkRecover();
   if (loadPref('guided', '0') !== '1') openGuide();
   loadState().then(st => {
     if (st) {

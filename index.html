@@ -36,6 +36,13 @@
     <span class="mb-week" id="mbWeek" aria-hidden="true"></span>
     <span class="mb-lv">Lv.<b id="mbLv">1</b><br>♪<b id="mbPts">0</b></span>
   </button>
+  <div id="recoverBar" class="restore hidden" data-tab="rec">
+    <span id="recoverText">途中で止まった録音があります</span>
+    <div class="restore-btns">
+      <button id="recoverBtn" class="btn primary">復元する</button>
+      <button id="recoverDiscard" class="btn">いらない</button>
+    </div>
+  </div>
   <div id="restoreBar" class="restore hidden" data-tab="rec">
     <span id="restoreText">前回の録音があります</span>
     <div class="restore-btns">
@@ -481,6 +488,7 @@
       <button id="saveBtn" class="btn primary big">💾 保存する</button>
       <button id="shareBtn" class="btn big hidden">📤 共有</button>
     </div>
+    <button id="saveOrig" class="btn hidden" style="width:100%;margin-top:10px">🎚 元の音質のまま全体を保存（WAV）</button>
     <button id="storyBtn" class="btn" style="width:100%;margin-top:10px">📸 ストーリー用の画像を作る</button>
     <details class="sub" id="saveOpts">
       <summary>⚙️ 保存の設定（形式・日付の書き方）</summary>
