@@ -90,6 +90,13 @@
     </div>
   </section>
 
+  <!-- 📂 音源を開いて加工 -->
+  <section class="card open-card" data-tab="rec">
+    <h2>📂 音源を開いて加工する</h2>
+    <p class="hint" style="margin-top:0">音楽・前に録った音・動画の音を開いて、リバーブやキー変更などをかけて保存できます（ステレオのまま）。</p>
+    <button class="btn primary open-src" style="width:100%">📂 音源ファイルを開く</button>
+  </section>
+
   <!-- メトロノーム -->
   <details class="card fold" id="metroCard" data-tab="rec">
     <summary><h2>メトロノーム</h2></summary>
@@ -126,13 +133,14 @@
       </svg>
     </div>
     <p class="empty-title">まだ録音がありません</p>
-    <p class="empty-sub">まず録音すると、ここで切り取り・再生・保存ができます。</p>
+    <p class="empty-sub">録音するか、音源ファイル（音楽・動画など）を開くと、ここで切り取り・エフェクト・保存ができます。</p>
     <button id="toRecBtn" class="btn primary big">🎙 録音する</button>
+    <button class="btn big open-src" style="width:100%;max-width:260px;margin:10px auto 0;display:block">📂 音源ファイルを開く</button>
   </section>
 
   <!-- 2. 波形 & トリミング -->
   <section id="editCard" class="card disabled hidden" data-tab="edit">
-    <h2>① 使う部分を選ぶ</h2>
+    <div class="ed-head"><h2>① 使う部分を選ぶ</h2><span id="chBadge" class="ch-badge hidden">🎧 ステレオ</span><button class="mini-open open-src">📂 開く</button></div>
     <div class="wave-wrap">
       <canvas id="wave"></canvas>
       <div id="waveEmpty" class="wave-empty">録音するとここに波形が表示されます</div>
@@ -691,6 +699,9 @@
     <p class="opt-note">録音データはこの端末の中だけに保存され、外部には送られません。</p>
   </div>
 </div>
+
+<input type="file" id="openFile" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.webm,.mp4,.mov,.m4v,.caf,.aif,.aiff" hidden>
+<div id="dropHint" class="drop-hint hidden" aria-hidden="true"><div>📂 ここに離すと音源を開きます</div></div>
 
 <!-- 保存中の表示 -->
 <div id="busy" class="busy hidden" role="status" aria-live="polite">

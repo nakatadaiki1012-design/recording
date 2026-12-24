@@ -430,15 +430,17 @@
 
   // 録音データをモノラル化。高音質モードは元の音質(最大48kHz)を保ち、
   // 軽量モードは24kHzに落としてファイルを小さくする
-  async function toMonoLowRate(buf) {
-    const maxRate = hifi ? 48000 : TARGET_RATE;
-    const needMix = buf.numberOfChannels > 1, needRate = buf.sampleRate > maxRate;
+  // keepStereo：開いた音源など、ステレオ（左右の広がり）を残したいとき
+  async function toMonoLowRate(buf, keepStereo) {
+    const maxRate = keepStereo ? 48000 : hifi ? 48000 : TARGET_RATE;
+    const outCh = keepStereo ? Math.min(2, buf.numberOfChannels) : 1;
+    const needMix = buf.numberOfChannels !== outCh, needRate = buf.sampleRate > maxRate;
     if (!needMix && !needRate) return buf;
     const rate = needRate ? maxRate : buf.sampleRate;
     try {
       const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
       const frames = Math.ceil(buf.duration * rate);
-      const off = new OAC(1, frames, rate);
+      const off = new OAC(outCh, frames, rate);
       const src = off.createBufferSource();
       src.buffer = buf;
       src.connect(off.destination);
@@ -516,11 +518,13 @@
   }
 
   // 録音データを受け取って編集できる状態にする（PCM/圧縮 共通）
-  async function finalizeRecording(rawBuf) {
-    try { audioBuffer = await toMonoLowRate(rawBuf); }
+  async function finalizeRecording(rawBuf, keepStereo) {
+    autoName = null;
+    try { audioBuffer = await toMonoLowRate(rawBuf, keepStereo); }
     catch (e) { statusEl.textContent = '音声の処理に失敗しました'; toast('音声の処理に失敗しました', 'err'); return; }
     timerEl.textContent = fmtTimer(audioBuffer.duration);
     statusEl.textContent = `録音完了（${fmtTime(audioBuffer.duration)}）`;
+    $('chBadge').classList.toggle('hidden', audioBuffer.numberOfChannels < 2);
     editCard.classList.remove('disabled');
     saveCard.classList.remove('disabled');
     analyzeCard.classList.remove('disabled');
@@ -1108,32 +1112,6 @@
     return new Blob([ab], { type: 'audio/wav' });
   }
 
-  // MP3 で書き出し（内蔵エンコーダ lamejs を使用。モノラル）
-  function encodeMp3(buf, startSec, endSec) {
-    const sr = buf.sampleRate;
-    const a = Math.floor(startSec * sr), b = Math.min(buf.length, Math.ceil(endSec * sr));
-    const frames = Math.max(0, b - a);
-    const data = buf.getChannelData(0);
-    const fadeLen = Math.min(Math.floor(sr * 0.005), Math.floor(frames / 2));
-    const pcm = new Int16Array(frames);
-    for (let i = 0; i < frames; i++) {
-      let g = 1;
-      if (i < fadeLen) g = i / fadeLen; else if (i >= frames - fadeLen) g = (frames - 1 - i) / fadeLen;
-      let s = data[a + i] * g; s = s < -1 ? -1 : s > 1 ? 1 : s;
-      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-    }
-    const kbps = sr <= 24000 ? 128 : 192;
-    const enc = new lamejs.Mp3Encoder(1, sr, kbps);
-    const out = [], block = 1152;
-    for (let i = 0; i < pcm.length; i += block) {
-      const chunk = pcm.subarray(i, Math.min(i + block, pcm.length));
-      const mp3 = enc.encodeBuffer(chunk);
-      if (mp3.length) out.push(new Uint8Array(mp3));
-    }
-    const end = enc.flush();
-    if (end.length) out.push(new Uint8Array(end));
-    return new Blob(out, { type: 'audio/mpeg' });
-  }
   // MP3 変換は重いので、裏側（Worker）で行い、画面が止まらないようにする
   let mp3Worker = null, mp3Job = 0;
   function getMp3Worker() {
@@ -1143,19 +1121,24 @@
     } catch (_) { mp3Worker = false; }
     return mp3Worker;
   }
+  // 16bit に変換（チャンネルごと。ステレオなら [左, 右]）
   function toPcm16(buf, startSec, endSec) {
     const sr = buf.sampleRate, a = Math.floor(startSec * sr), b = Math.min(buf.length, Math.ceil(endSec * sr));
-    const frames = Math.max(0, b - a), data = buf.getChannelData(0), fadeLen = Math.min(Math.floor(sr * 0.005), Math.floor(frames / 2));
-    const pcm = new Int16Array(frames);
-    for (let i = 0; i < frames; i++) {
-      let g = 1; if (i < fadeLen) g = i / fadeLen; else if (i >= frames - fadeLen) g = (frames - 1 - i) / fadeLen;
-      let v = data[a + i] * g; v = v < -1 ? -1 : v > 1 ? 1 : v; pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    const frames = Math.max(0, b - a), fadeLen = Math.min(Math.floor(sr * 0.005), Math.floor(frames / 2));
+    const out = [];
+    for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) {
+      const data = buf.getChannelData(c), pcm = new Int16Array(frames);
+      for (let i = 0; i < frames; i++) {
+        let g = 1; if (i < fadeLen) g = i / fadeLen; else if (i >= frames - fadeLen) g = (frames - 1 - i) / fadeLen;
+        let v = data[a + i] * g; v = v < -1 ? -1 : v > 1 ? 1 : v; pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+      }
+      out.push(pcm);
     }
-    return pcm;
+    return out;
   }
   // onProgress(0〜1) を呼びながら MP3 を作る。Worker が使えない端末では少しずつ区切って変換
   async function encodeMp3Async(buf, startSec, endSec, onProgress) {
-    const sr = buf.sampleRate, kbps = sr <= 24000 ? 128 : 192, pcm = toPcm16(buf, startSec, endSec);
+    const chs = toPcm16(buf, startSec, endSec), sr = buf.sampleRate, kbps = chs.length > 1 ? 256 : sr <= 24000 ? 128 : 192;
     const w = getMp3Worker();
     if (w) {
       try {
@@ -1168,17 +1151,17 @@
           };
           const onErr = (er) => { w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); rej(er); };
           w.addEventListener('message', onMsg); w.addEventListener('error', onErr);
-          w.postMessage({ id, pcm, sr, kbps }, [pcm.buffer]);
+          w.postMessage({ id, chs, sr, kbps }, chs.map(c => c.buffer));
         });
         return new Blob(chunks, { type: 'audio/mpeg' });
       } catch (_) { mp3Worker = false; return encodeMp3Async(buf, startSec, endSec, onProgress); }
     }
-    const enc = new lamejs.Mp3Encoder(1, sr, kbps), out = [], block = 1152;
+    const enc = new lamejs.Mp3Encoder(chs.length, sr, kbps), out = [], block = 1152, n = chs[0].length;
     let t0 = performance.now();
-    for (let i = 0; i < pcm.length; i += block) {
-      const mp3 = enc.encodeBuffer(pcm.subarray(i, Math.min(i + block, pcm.length)));
+    for (let i = 0; i < n; i += block) {
+      const e = Math.min(i + block, n), mp3 = chs.length > 1 ? enc.encodeBuffer(chs[0].subarray(i, e), chs[1].subarray(i, e)) : enc.encodeBuffer(chs[0].subarray(i, e));
       if (mp3.length) out.push(new Uint8Array(mp3));
-      if (performance.now() - t0 > 40) { if (onProgress) onProgress(i / pcm.length); await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
+      if (performance.now() - t0 > 40) { if (onProgress) onProgress(i / n); await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
     }
     const end = enc.flush(); if (end.length) out.push(new Uint8Array(end));
     return new Blob(out, { type: 'audio/mpeg' });
@@ -1203,7 +1186,6 @@
   // 保存形式（MP3 / WAV）
   let saveFmt = loadPref('fmt', 'mp3') === 'wav' ? 'wav' : 'mp3';
   function curExt() { return saveFmt === 'mp3' ? '.mp3' : '.wav'; }
-  function encodeAudio(buf, a, e) { return saveFmt === 'mp3' ? encodeMp3(buf, a, e) : encodeWav(buf, a, e); }
   function applyFmtUI() {
     document.querySelectorAll('.fmt').forEach(x => x.classList.toggle('on', x.dataset.fmt === saveFmt));
     const el = $('extLabel'); if (el) el.textContent = curExt();
@@ -1413,7 +1395,7 @@
   function syncTags() {
     tagBtns.forEach(b => b.classList.toggle('on', nameInput.value.includes(b.dataset.tag)));
   }
-  nameInput.addEventListener('input', () => { nameEdited = true; syncTags(); });
+  nameInput.addEventListener('input', () => { nameEdited = true; syncTags(); if (autoName) autoName.typed = true; });
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); save(); }
   });
@@ -1809,7 +1791,7 @@
     } catch (e) { toast('この音声は開けませんでした', 'err'); return; }
     markers = [];
     nameInput.value = it.name.replace(/\.[a-z0-9]+$/i, ''); nameEdited = true; syncTags();
-    await finalizeRecording(dec);
+    await finalizeRecording(dec, true);
     markSaved(it.name); // もう保存一覧にあるもの
     toast('編集画面で開きました', 'ok');
   }
@@ -1926,10 +1908,8 @@
     // 元の音 ＋ 0.4秒の無音 ＋ コメント を1本につなげる
     const sr = audioBuffer.sampleRate, gap = Math.floor(sr * 0.4);
     const oldLen = audioBuffer.length, addLen = cbuf.length;
-    const nb = getCtx().createBuffer(1, oldLen + gap + addLen, sr);
-    const out = nb.getChannelData(0);
-    out.set(audioBuffer.getChannelData(0).subarray(0, oldLen), 0);
-    out.set(cbuf.getChannelData(0), oldLen + gap);
+    const c0 = cbuf.getChannelData(0);
+    const nb = mapCh(audioBuffer, oldLen + gap + addLen, (src, out) => { out.set(src.subarray(0, oldLen), 0); out.set(c0, oldLen + gap); }); // ステレオなら左右とも
     const joinSec = (oldLen + gap) / sr;
     audioBuffer = nb; peaks = null; colorGrid = null;
     if (!markers.some(m => Math.abs(m - joinSec) < 0.05)) { markers.push(joinSec); markers.sort((a, b) => a - b); }
@@ -2123,12 +2103,13 @@
     } catch (e) { toast('重ね録りの取り込みに失敗しました', 'err'); return; }
     // 元の音 ＋ 新しい演奏 を足し合わせる（長さは元に合わせる）
     const sr = audioBuffer.sampleRate, len = audioBuffer.length;
-    const nb = getCtx().createBuffer(1, len, sr);
-    const out = nb.getChannelData(0), o = audioBuffer.getChannelData(0), a = add.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      let v = o[i] * 0.85 + (i < a.length ? a[i] * 0.85 : 0);
-      out[i] = v < -1 ? -1 : v > 1 ? 1 : v;
-    }
+    const a = add.getChannelData(0);
+    const nb = mapCh(audioBuffer, len, (o, out) => { // ステレオなら左右とも
+      for (let i = 0; i < len; i++) {
+        let v = o[i] * 0.85 + (i < a.length ? a[i] * 0.85 : 0);
+        out[i] = v < -1 ? -1 : v > 1 ? 1 : v;
+      }
+    });
     audioBuffer = nb; peaks = null; colorGrid = null; activeSeg = null;
     renderMarkers(); setSelection(0, audioBuffer.duration); saveState();
     toast('重ねて録音しました（イヤホン推奨）', 'ok'); vibrate(15);
@@ -2689,6 +2670,53 @@
     saveCard.classList.toggle('hidden', !has);
   }
   $('toRecBtn').addEventListener('click', () => { showTab('rec'); recBtn.click(); });
+  // ---------- 📂 音源を開いて加工する ----------
+  // 音楽・前に録った音・動画の音を開く。ステレオはステレオのまま加工・保存する
+  let autoName = null; // 開いた音源の名前に、かけたエフェクト名を自動で付ける（自分で名前を変えたらやめる）
+  const openFile = $('openFile');
+  document.querySelectorAll('.open-src').forEach(b => b.addEventListener('click', () => { getCtx(); openFile.click(); }));
+  openFile.addEventListener('change', () => { const f = openFile.files && openFile.files[0]; openFile.value = ''; if (f) openSourceFile(f); });
+  async function openSourceFile(file) {
+    if (isRecording()) { toast('録音を止めてから開いてね', 'err'); return; }
+    if (unsaved && audioBuffer && !confirm('まだ保存していない録音があります。\n開くと、今の録音は置き換わります。\n開きますか？')) return;
+    const ctx = getCtx();
+    stopPreview();
+    busy('📂 音源を開いています…');
+    let dec;
+    try {
+      const arr = await file.arrayBuffer();
+      dec = await new Promise((res, rej) => { const p = ctx.decodeAudioData(arr, res, rej); if (p && p.then) p.then(res, rej); });
+    } catch (_) { busy(false); toast('このファイルは開けませんでした（MP3・WAV・M4A・動画などが開けます）', 'err'); return; }
+    busy(false);
+    lastRec = null; markers = [];
+    const base = sanitize(file.name.replace(/\.[^.]+$/, '')) || defaultName();
+    nameInput.value = base; nameEdited = true; syncTags();
+    await finalizeRecording(dec, true);
+    autoName = { base, fx: [], typed: false };
+    statusEl.textContent = `音源を開きました（${fmtTime(audioBuffer.duration)}）`;
+    $('fxCard').open = true;
+    toast(`「${file.name}」を開きました${audioBuffer.numberOfChannels > 1 ? '（ステレオ）' : ''}`, 'ok');
+  }
+  // パソコンでは、ファイルを画面にドラッグして離しても開ける
+  let dragDepth = 0;
+  const hasFile = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  document.addEventListener('dragenter', (e) => { if (!hasFile(e)) return; e.preventDefault(); dragDepth++; $('dropHint').classList.remove('hidden'); });
+  document.addEventListener('dragover', (e) => { if (hasFile(e)) e.preventDefault(); });
+  document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('dropHint').classList.add('hidden'); } });
+  document.addEventListener('drop', (e) => {
+    if (!hasFile(e)) return;
+    e.preventDefault(); dragDepth = 0; $('dropHint').classList.add('hidden');
+    const f = Array.from(e.dataTransfer.files).find(x => /^(audio|video)\//.test(x.type) || /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|webm|mp4|mov|m4v|caf|aiff?)$/i.test(x.name));
+    if (f) openSourceFile(f); else toast('音声・動画のファイルを入れてね', 'err');
+  });
+  // エフェクトをかけたら、名前を「元の名前_ホール」のようにする
+  function noteFxName(fxName) {
+    if (!autoName || autoName.typed) return;
+    if (!autoName.fx.includes(fxName)) autoName.fx.push(fxName);
+    nameInput.value = [autoName.base].concat(autoName.fx.slice(-3)).join('_');
+    syncTags(); updateSaveState();
+  }
+
   $('hifi').addEventListener('change', (e) => { hifi = e.target.checked; });
   $('splitLong').checked = splitLong;
   $('splitLong').addEventListener('change', (e) => { splitLong = e.target.checked; savePref('splitLong', splitLong ? '1' : '0'); });
@@ -2725,22 +2753,21 @@
       src.connect(f); f.connect(off.destination);
     }},
     normalize: { name: '音量を最大に', proc: (b) => {
-      const d = b.getChannelData(0), out = newBuf(b.length, b.sampleRate), o = out.getChannelData(0);
-      let peak = 0; for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]));
+      let peak = 0; for (const d of chansOf(b)) for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]));
       const target = 0.6 + 0.38 * fxS; // 強いほど大きく（最大0.98）
-      const m = peak > 0 ? target / peak : 1; for (let i = 0; i < d.length; i++) o[i] = d[i] * m;
-      return out;
+      const m = peak > 0 ? target / peak : 1;
+      return mapCh(b, b.length, (d, o) => { for (let i = 0; i < d.length; i++) o[i] = d[i] * m; });
     }},
     fade: { name: 'フェードイン/アウト', proc: (b) => {
-      const d = b.getChannelData(0), out = newBuf(b.length, b.sampleRate), o = out.getChannelData(0);
       const f = Math.min(Math.floor(b.sampleRate * (0.1 + 2.4 * fxS)), Math.floor(b.length / 3)); // 0.1〜2.5秒
-      for (let i = 0; i < d.length; i++) {
-        let g = 1;
-        if (i < f) g = 0.5 - 0.5 * Math.cos(Math.PI * i / f);
-        else if (i >= d.length - f) g = 0.5 - 0.5 * Math.cos(Math.PI * (d.length - 1 - i) / f);
-        o[i] = d[i] * g;
-      }
-      return out;
+      return mapCh(b, b.length, (d, o) => {
+        for (let i = 0; i < d.length; i++) {
+          let g = 1;
+          if (i < f) g = 0.5 - 0.5 * Math.cos(Math.PI * i / f);
+          else if (i >= d.length - f) g = 0.5 - 0.5 * Math.cos(Math.PI * (d.length - 1 - i) / f);
+          o[i] = d[i] * g;
+        }
+      });
     }},
     comp: { tail: 0, name: '音量そろえ', build: (off, src) => {
       const k = K(), c = off.createDynamicsCompressor();
@@ -2817,29 +2844,37 @@
     chipmunk: { tail: 0, rate: () => 1 + 0.5 * K(), timeChange: true, name: 'テープ早回し', build: (off, src) => src.connect(off.destination) },
     // --- おまかせ ---
     utaite: { name: '歌ってみた仕上げ', noStrength: true, chain: ['lowcut', 'denoise', 'comp', 'room', 'normalize'], chainS: 0.4 },
-    reverse: { name: '逆再生', timeChange: true, noStrength: true, proc: (b) => {
-      const d = b.getChannelData(0), out = newBuf(b.length, b.sampleRate), o = out.getChannelData(0);
-      for (let i = 0, n = d.length; i < n; i++) o[i] = d[n - 1 - i];
-      return out;
-    }},
+    reverse: { name: '逆再生', timeChange: true, noStrength: true, proc: (b) => mapCh(b, b.length, (d, o) => { for (let i = 0, n = d.length; i < n; i++) o[i] = d[n - 1 - i]; }) },
     trimsil: { name: '無音を詰める', timeChange: true, proc: (b) => trimSilenceProc(b) }
   };
-  function newBuf(len, sr) { return getCtx().createBuffer(1, Math.max(1, len), sr); }
+  function newBuf(len, sr, ch = 1) { return getCtx().createBuffer(ch, Math.max(1, len), sr); }
+  // チャンネル（左右）をまとめて扱う小道具
+  const chansOf = (b) => Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c));
+  function mixOf(b) {
+    if (b.numberOfChannels === 1) return b.getChannelData(0);
+    const cs = chansOf(b), m = new Float32Array(b.length);
+    for (const c of cs) for (let i = 0; i < m.length; i++) m[i] += c[i] / cs.length;
+    return m;
+  }
+  // 各チャンネルに同じ処理をして、新しい音を作る（f は 入力配列, 出力配列, チャンネル番号）
+  function mapCh(b, len, f) {
+    const out = newBuf(len, b.sampleRate, b.numberOfChannels);
+    for (let c = 0; c < b.numberOfChannels; c++) f(b.getChannelData(c), out.getChannelData(c), c);
+    return out;
+  }
   // ---------- キー・テンポ（速さと音程を別々に変える：WSOLA方式） ----------
   // semis：半音（小数でセントも）、speed：速さ（1=そのまま）
   function keyTempoProc(b, semis, speed) {
-    const d = b.getChannelData(0), sr = b.sampleRate, r = Math.pow(2, semis / 12);
-    if (Math.abs(semis) < 0.005 && Math.abs(speed - 1) < 0.005) { const o = newBuf(d.length, sr); o.getChannelData(0).set(d); return o; }
-    const st = wsola(d, r / speed, sr), n = Math.max(1, Math.round(d.length / speed));
-    const out = newBuf(n, sr), o = out.getChannelData(0);
-    for (let i = 0; i < n; i++) { const t = i * r, j = Math.floor(t), f = t - j; o[i] = (st[j] || 0) * (1 - f) + (st[j + 1] || 0) * f; }
-    return out;
+    const sr = b.sampleRate, r = Math.pow(2, semis / 12), len = b.length;
+    if (Math.abs(semis) < 0.005 && Math.abs(speed - 1) < 0.005) return mapCh(b, len, (d, o) => o.set(d));
+    const st = wsola(chansOf(b), r / speed, sr), n = Math.max(1, Math.round(len / speed)); // 左右を同じ切れ目で
+    return mapCh(b, n, (_, o, c) => { const s = st[c]; for (let i = 0; i < n; i++) { const t = i * r, j = Math.floor(t), f = t - j; o[i] = (s[j] || 0) * (1 - f) + (s[j + 1] || 0) * f; } });
   }
   function robotProc(b) {
-    const d = b.getChannelData(0), sr = b.sampleRate, out = newBuf(d.length, sr), o = out.getChannelData(0);
-    const f = 40 + 80 * fxS, dl = Math.round(sr * 0.008), mix = 0.6 + 0.35 * fxS;
-    for (let i = 0; i < d.length; i++) { const ring = d[i] * Math.sin(2 * Math.PI * f * i / sr), comb = ring + 0.5 * (i >= dl ? d[i - dl] * Math.sin(2 * Math.PI * f * (i - dl) / sr) : 0); o[i] = d[i] * (1 - mix) + comb * mix * 1.3; }
-    return out;
+    const sr = b.sampleRate, f = 40 + 80 * fxS, dl = Math.round(sr * 0.008), mix = 0.6 + 0.35 * fxS;
+    return mapCh(b, b.length, (d, o) => {
+      for (let i = 0; i < d.length; i++) { const ring = d[i] * Math.sin(2 * Math.PI * f * i / sr), comb = ring + 0.5 * (i >= dl ? d[i - dl] * Math.sin(2 * Math.PI * f * (i - dl) / sr) : 0); o[i] = d[i] * (1 - mix) + comb * mix * 1.3; }
+    });
   }
 
   // ひずみ用のカーブ
@@ -2860,7 +2895,7 @@
   }
   // ノイズ削減：静かな所（＝ノイズだけの所）の音量を下げる（ノイズゲート）。強いほど深く・広く下げる
   function denoiseProc(b) {
-    const d = b.getChannelData(0), sr = b.sampleRate, win = Math.max(1, Math.floor(sr * 0.02));
+    const d = mixOf(b), sr = b.sampleRate, win = Math.max(1, Math.floor(sr * 0.02)); // 音量は左右を混ぜて測り、左右に同じだけかける
     const r = rmsWindows(d, win), sorted = Array.from(r).sort((x, y) => x - y);
     const floor = sorted[Math.floor(sorted.length * 0.1)] || 0;
     const th = Math.max(floor * (1.3 + 2.4 * fxS), 0.0015);
@@ -2871,16 +2906,16 @@
       g = target > g ? target : g * 0.85 + target * 0.15;
       gains[k] = g;
     }
-    const out = newBuf(b.length, sr), o = out.getChannelData(0);
-    for (let i = 0; i < d.length; i++) {
-      const k = i / win, k0 = Math.min(gains.length - 1, Math.floor(k)), k1 = Math.min(gains.length - 1, k0 + 1), t = k - k0;
-      o[i] = d[i] * (gains[k0] * (1 - t) + gains[k1] * t);
-    }
-    return out;
+    return mapCh(b, b.length, (x, o) => {
+      for (let i = 0; i < x.length; i++) {
+        const k = i / win, k0 = Math.min(gains.length - 1, Math.floor(k)), k1 = Math.min(gains.length - 1, k0 + 1), t = k - k0;
+        o[i] = x[i] * (gains[k0] * (1 - t) + gains[k1] * t);
+      }
+    });
   }
   // 無音を詰める：強いほど短く詰める（残す無音 0.5秒〜0.05秒）
   function trimSilenceProc(b) {
-    const d = b.getChannelData(0), sr = b.sampleRate, win = Math.max(1, Math.floor(sr * 0.02));
+    const d = mixOf(b), sr = b.sampleRate, win = Math.max(1, Math.floor(sr * 0.02)); // 切る場所は左右を混ぜた音で決める
     const r = rmsWindows(d, win); let mx = 0; for (const v of r) mx = Math.max(mx, v);
     const keepSec = 0.5 - 0.45 * fxS;
     const th = Math.max(mx * 0.06, 0.004), keep = Math.max(2, Math.round(keepSec / 0.02)), maxGap = keep + 2;
@@ -2895,17 +2930,18 @@
       } else { let e = k; while (e < r.length && r[e] >= th) e++; pieces.push([k * win, e * win]); k = e; }
     }
     let total = 0; for (const [a, e] of pieces) total += Math.min(e, d.length) - a;
-    const out = newBuf(total, sr), o = out.getChannelData(0); let p = 0;
-    let prevEnd = 0; const fd = Math.max(1, Math.floor(sr * 0.004));
-    for (const [a, e] of pieces) {
-      const ee = Math.min(e, d.length); o.set(d.subarray(a, ee), p);
-      if (a !== prevEnd && p > 0) { // 切ったつなぎ目はプツッとならないよう短くフェード
-        for (let i = 0; i < fd && p - 1 - i >= 0; i++) o[p - 1 - i] *= i / fd;
-        for (let i = 0; i < fd && p + i < o.length; i++) o[p + i] *= i / fd;
+    const fd = Math.max(1, Math.floor(sr * 0.004));
+    return mapCh(b, total, (x, o) => {
+      let p = 0, prevEnd = 0;
+      for (const [a, e] of pieces) {
+        const ee = Math.min(e, x.length); o.set(x.subarray(a, ee), p);
+        if (a !== prevEnd && p > 0) { // 切ったつなぎ目はプツッとならないよう短くフェード
+          for (let i = 0; i < fd && p - 1 - i >= 0; i++) o[p - 1 - i] *= i / fd;
+          for (let i = 0; i < fd && p + i < o.length; i++) o[p + i] *= i / fd;
+        }
+        p += ee - a; prevEnd = ee;
       }
-      p += ee - a; prevEnd = ee;
-    }
-    return out;
+    });
   }
   async function renderFx(buffer, fx) {
     let out;
@@ -2921,15 +2957,15 @@
       const rate = typeof fx.rate === 'function' ? fx.rate() : (fx.rate || 1);
       const tail = typeof fx.tail === 'function' ? fx.tail() : (fx.tail || 0);
       const len = Math.ceil(buffer.length / rate) + Math.floor(buffer.sampleRate * tail);
-      const off = new OAC(1, Math.max(1, len), buffer.sampleRate);
+      const off = new OAC(buffer.numberOfChannels, Math.max(1, len), buffer.sampleRate);
       const src = off.createBufferSource(); src.buffer = buffer; src.playbackRate.value = rate;
       fx.build(off, src); src.start(0);
       out = await off.startRendering();
     }
-    // 音割れ防止（ピークが1を超えたら全体を下げる）
-    const d = out.getChannelData(0); let peak = 0;
-    for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
-    if (peak > 0.99) { const s = 0.99 / peak; for (let i = 0; i < d.length; i++) d[i] *= s; }
+    // 音割れ防止（ピークが1を超えたら全体を下げる。左右とも同じだけ）
+    let peak = 0;
+    for (const d of chansOf(out)) for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
+    if (peak > 0.99) { const s = 0.99 / peak; for (const d of chansOf(out)) for (let i = 0; i < d.length; i++) d[i] *= s; }
     return out;
   }
   const fxSEl = $('fxS'), fxSVal = $('fxSVal');
@@ -2945,28 +2981,29 @@
     document.querySelectorAll('#fxScope button').forEach(x => x.classList.toggle('on', x === b));
   }));
   function sliceBuf(buf, a, b) { // a,b はサンプル位置
-    const out = newBuf(b - a, buf.sampleRate); out.getChannelData(0).set(buf.getChannelData(0).subarray(a, b)); return out;
+    return mapCh(buf, b - a, (d, o) => o.set(d.subarray(a, b)));
   }
   function pushHist() { fxHist.push({ b: audioBuffer, m: markers.slice() }); if (fxHist.length > 12) fxHist.shift(); }
   // 加工結果を選んだ部分に戻す。時間が変わらない効果は重ね（残響の余韻は後ろに足す）、変わる効果は差し替え
   function spliceBack(a, b, seg, timeChange) {
-    const src = audioBuffer.getChannelData(0), sr = audioBuffer.sampleRate, sd = seg.getChannelData(0);
+    const sr = audioBuffer.sampleRate, srcLen = audioBuffer.length, segLen = seg.length;
+    const segCh = (c) => seg.getChannelData(Math.min(c, seg.numberOfChannels - 1));
     if (timeChange) {
-      const out = newBuf(a + sd.length + (src.length - b), sr), o = out.getChannelData(0);
-      o.set(src.subarray(0, a)); o.set(sd, a); o.set(src.subarray(b), a + sd.length);
-      return out;
+      return mapCh(audioBuffer, a + segLen + (srcLen - b), (src, o, c) => { o.set(src.subarray(0, a)); o.set(segCh(c), a); o.set(src.subarray(b), a + segLen); });
     }
-    const out = newBuf(Math.max(src.length, a + sd.length), sr), o = out.getChannelData(0);
-    o.set(src);
     const n = b - a, xf = Math.min(Math.floor(sr * 0.01), Math.floor(n / 4)); // つなぎ目10msをなめらかに
-    for (let i = 0; i < n; i++) {
-      let w = 1;
-      if (i < xf) w = i / xf; else if (i >= n - xf) w = (n - i) / xf;
-      o[a + i] = src[a + i] * (1 - w) + sd[i] * w;
-    }
-    for (let i = n; i < sd.length; i++) o[a + i] += sd[i]; // 余韻
-    let pk = 0; for (let i = 0; i < o.length; i++) { const v = o[i] < 0 ? -o[i] : o[i]; if (v > pk) pk = v; }
-    if (pk > 0.99) { const k = 0.99 / pk; for (let i = 0; i < o.length; i++) o[i] *= k; }
+    const out = mapCh(audioBuffer, Math.max(srcLen, a + segLen), (src, o, c) => {
+      const sd = segCh(c);
+      o.set(src);
+      for (let i = 0; i < n; i++) {
+        let w = 1;
+        if (i < xf) w = i / xf; else if (i >= n - xf) w = (n - i) / xf;
+        o[a + i] = src[a + i] * (1 - w) + sd[i] * w;
+      }
+      for (let i = n; i < sd.length; i++) o[a + i] += sd[i]; // 余韻
+    });
+    let pk = 0; for (const o of chansOf(out)) for (let i = 0; i < o.length; i++) { const v = o[i] < 0 ? -o[i] : o[i]; if (v > pk) pk = v; }
+    if (pk > 0.99) { const k = 0.99 / pk; for (const o of chansOf(out)) for (let i = 0; i < o.length; i++) o[i] *= k; }
     return out;
   }
   function scopeRange() {
@@ -2995,6 +3032,7 @@
       else setSelection(keepSel[0], keepSel[0] + newLen / audioBuffer.sampleRate);
       saveState();
       fxNote.textContent = `${fx.name}${fx.noStrength ? '' : `（強さ${Math.round(fxS * 100)}%）`}を${whole ? '' : '選んだ部分に'}かけました。元に戻すで取り消せます`;
+      noteFxName(fx.name);
       toast(`${fx.name} をかけました`, 'ok'); vibrate(15);
     } catch (e) { fxNote.textContent = 'エフェクトをかけられませんでした'; toast('失敗しました', 'err'); }
   }
@@ -3042,16 +3080,17 @@
     stopPreview(); closeFxTry();
     const sr = audioBuffer.sampleRate, a = Math.floor(selStart * sr), e = Math.min(audioBuffer.length, Math.ceil(selEnd * sr));
     const g = b.dataset.db === 'mute' ? 0 : Math.pow(10, parseFloat(b.dataset.db) / 20);
-    const src = audioBuffer.getChannelData(0), out = newBuf(src.length, sr), o = out.getChannelData(0);
-    o.set(src);
     const n = e - a, xf = Math.min(Math.floor(sr * 0.015), Math.floor(n / 4));
     let clip = false;
-    for (let i = 0; i < n; i++) {
-      let w = 1; if (i < xf) w = i / xf; else if (i >= n - xf) w = (n - i) / xf;
-      let v = src[a + i] * (1 + (g - 1) * w);
-      if (v > 1) { v = 1; clip = true; } else if (v < -1) { v = -1; clip = true; }
-      o[a + i] = v;
-    }
+    const out = mapCh(audioBuffer, audioBuffer.length, (src, o) => {
+      o.set(src);
+      for (let i = 0; i < n; i++) {
+        let w = 1; if (i < xf) w = i / xf; else if (i >= n - xf) w = (n - i) / xf;
+        let v = src[a + i] * (1 + (g - 1) * w);
+        if (v > 1) { v = 1; clip = true; } else if (v < -1) { v = -1; clip = true; }
+        o[a + i] = v;
+      }
+    });
     pushHist();
     audioBuffer = out; peaks = null; colorGrid = null;
     setSelection(selStart, selEnd, 'keep'); saveState();

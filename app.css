@@ -1069,3 +1069,11 @@
   .sp-title { display: block; font-size: 1.35rem; margin-top: 10px; }
   .sp-name { margin-top: 6px; font-size: .86rem; font-weight: 700; color: var(--muted); word-break: break-all; }
   .sp-where { list-style: none; padding: 10px 12px; margin: 12px 0 0; background: var(--panel-2); border-radius: 14px; text-align: left; font-size: .8rem; line-height: 1.8; }
+
+/* ---- 📂 音源を開く ---- */
+.ed-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ed-head h2 { margin: 0; flex: 1; min-width: 0; }
+.mini-open { font: inherit; font-size: .78rem; font-weight: 800; padding: 7px 11px; border-radius: 12px; cursor: pointer; background: var(--btn); border: 1px solid var(--btn-b); color: var(--text); white-space: nowrap; }
+.ch-badge { font-size: .68rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); white-space: nowrap; }
+.drop-hint { position: fixed; inset: 10px; z-index: 400; border: 3px dashed var(--accent); border-radius: 28px; background: color-mix(in srgb, var(--bg) 80%, transparent); display: grid; place-items: center; pointer-events: none; }
+.drop-hint div { font-size: 1.2rem; font-weight: 900; color: var(--accent); background: var(--panel); padding: 14px 22px; border-radius: 18px; box-shadow: var(--shadow-card); }
