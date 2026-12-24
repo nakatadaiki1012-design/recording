@@ -476,6 +476,37 @@
     <div id="kpNote" class="lt-note"></div>
   </details>
 
+  <!-- 🎯 ピッチベンド（場所を決めて） -->
+  <details class="card hidden fold" id="pbCard" data-tab="edit">
+    <summary><h2>🎯 ピッチベンド（場所を決めて）</h2></summary>
+    <p class="hint" style="margin-top:0">「始」「終」で囲んだ所だけ、音の高さをカーブで変えます（長さは変わりません）。外れた1音だけ直すのにも。「自動で音程を合わせる」は、練習タブの基準ピッチ（A=440〜444Hz）に合わせます。</p>
+    <button id="pbPick" class="btn" style="width:100%">🎯 ▼の位置の音を囲む</button>
+    <div class="look-label">曲げ方</div>
+    <div class="opt-grid" id="pbShapes">
+      <button data-pb="up"><canvas></canvas>一定に上げる</button>
+      <button data-pb="down"><canvas></canvas>一定に下げる</button>
+      <button data-pb="scoop"><canvas></canvas>しゃくり</button>
+      <button data-pb="rise"><canvas></canvas>だんだん上げる</button>
+      <button data-pb="fall"><canvas></canvas>フォール</button>
+      <button data-pb="vib"><canvas></canvas>ビブラート</button>
+      <button data-pb="auto" class="wide2"><span class="ico">🎯</span>自動で音程を合わせる</button>
+    </div>
+    <div class="kp-row col" id="pbAmtRow">
+      <div class="kp-top"><span class="kp-l">幅</span><b id="pbAmtV">100セント（半音1つ）</b></div>
+      <input type="range" id="pbAmt" class="look-range" min="10" max="400" step="10" value="100" aria-label="曲げる幅（セント）">
+    </div>
+    <div class="kp-row col hidden" id="pbAutoRow">
+      <div class="kp-top"><span class="kp-l">合わせる強さ</span><b id="pbAutoV">100%</b></div>
+      <input type="range" id="pbAutoS" class="look-range" min="20" max="100" step="10" value="100" aria-label="音程を合わせる強さ">
+    </div>
+    <canvas id="pbCurve" class="pb-curve" aria-label="ピッチの変わり方"></canvas>
+    <div class="look-row">
+      <button id="pbTry" class="btn">🎧 試聴</button>
+      <button id="pbApply" class="btn primary">✅ かける</button>
+    </div>
+    <div id="pbNote" class="lt-note"></div>
+  </details>
+
   <!-- 3. ファイル名 & 保存 -->
   <section id="saveCard" class="card disabled hidden" data-tab="edit">
     <h2>💾 保存</h2>

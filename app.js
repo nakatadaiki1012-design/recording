@@ -3,7 +3,7 @@
 
   // 別ファイルの部品（lib/）
   const { makeZip, readZip, mimeOf } = window.HibikiZip;
-  const { autoCorrelate, wsola, analyzeMusic, buildPeakCache } = window.HibikiDSP;
+  const { autoCorrelate, wsola, pitchBend, analyzeMusic, buildPeakCache } = window.HibikiDSP;
 
   // オフラインでも開けるように（https で開いたときだけ）
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -2667,6 +2667,7 @@
     editCard.classList.toggle('hidden', !has);
     fxCard.classList.toggle('hidden', !has);
     $('kpCard').classList.toggle('hidden', !has);
+    $('pbCard').classList.toggle('hidden', !has);
     saveCard.classList.toggle('hidden', !has);
   }
   $('toRecBtn').addEventListener('click', () => { showTab('rec'); recBtn.click(); });
@@ -3006,9 +3007,9 @@
     if (pk > 0.99) { const k = 0.99 / pk; for (const o of chansOf(out)) for (let i = 0; i < o.length; i++) o[i] *= k; }
     return out;
   }
-  function scopeRange() {
+  function scopeRange(fx) {
     const sr = audioBuffer.sampleRate;
-    if (fxScope === 'sel') return [Math.floor(selStart * sr), Math.min(audioBuffer.length, Math.ceil(selEnd * sr))];
+    if (fxScope === 'sel' || (fx && fx.forceSel)) return [Math.floor(selStart * sr), Math.min(audioBuffer.length, Math.ceil(selEnd * sr))];
     return [0, audioBuffer.length];
   }
   async function applyFx(fx) {
@@ -3016,7 +3017,7 @@
     stopPreview();
     fxNote.textContent = fx.name + ' をかけています…';
     try {
-      const [a, b] = scopeRange(), whole = a === 0 && b === audioBuffer.length;
+      const [a, b] = scopeRange(fx), whole = a === 0 && b === audioBuffer.length;
       const keepSel = [selStart, selEnd];
       let next;
       if (whole) next = await renderFx(audioBuffer, fx);
@@ -3052,7 +3053,7 @@
   }
   async function tryFx(fx) {
     getCtx(); // タップ直後に作る（iPhone）
-    const [a, b] = scopeRange(), sr = audioBuffer.sampleRate;
+    const [a, b] = scopeRange(fx), sr = audioBuffer.sampleRate;
     const e = Math.min(b, a + sr * 10);
     fxNote.textContent = fx.name + ' の試聴を準備中…';
     try {
@@ -3156,6 +3157,148 @@
     $('kpNote').textContent = fxNote.textContent; kpKey = 0; kpCentVal = 0; kpTempoVal = 100; kpUI();
   });
   kpUI();
+
+  // ---------- 🎯 ピッチベンド（場所を決めて） ----------
+  // 「始」「終」で囲んだ所だけ、音の高さを時間とともに変える（長さは変わらない）
+  let pbShape = 'scoop', pbAmt = 100, pbAutoS = 1;
+  const ease = (u) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
+  // 曲げ方のカーブ：u＝囲んだ所の中の位置（0〜1）、t＝秒 → 上げ下げするセント
+  function pbCurve(shape, A) {
+    switch (shape) {
+      case 'up': return () => A;
+      case 'down': return () => -A;
+      case 'scoop': return (u) => (u < 0.35 ? -A * (1 - ease(u / 0.35)) : 0); // 下から入ってすぐ正しい高さへ
+      case 'rise': return (u) => A * ease(u);
+      case 'fall': return (u) => (u < 0.5 ? 0 : -A * ease((u - 0.5) / 0.5)); // 最後に下がる
+      case 'vib': return (u, t) => A * 0.5 * Math.sin(2 * Math.PI * 5.5 * t) * Math.min(1, t / 0.25);
+    }
+    return () => 0;
+  }
+  // 自動で音程を合わせる：20msごとに音程を測り、いちばん近い正しい音（基準A）へ寄せる量を作る
+  function autoTuneCurve(seg, strength) {
+    const d = mixOf(seg), sr = seg.sampleRate, hop = Math.round(sr * 0.02), win = 2048;
+    const n = Math.max(1, Math.floor((d.length - win) / hop) + 1), raw = new Float32Array(n), voiced = new Uint8Array(n);
+    for (let k = 0; k < n; k++) {
+      const fr = d.subarray(k * hop, k * hop + win), f0 = autoCorrelate(fr, sr);
+      if (f0 > 0) { const f = refinePitch(fr, sr, f0), midi = 69 + 12 * Math.log2(f / refA); raw[k] = -(midi - Math.round(midi)) * 100; voiced[k] = 1; }
+    }
+    const corr = new Float32Array(n); let g = 0, sum = 0, cnt = 0;
+    for (let k = 0; k < n; k++) {
+      let v = 0;
+      if (voiced[k]) {
+        const a = []; for (let j = Math.max(0, k - 2); j <= Math.min(n - 1, k + 2); j++) if (voiced[j]) a.push(raw[j]);
+        a.sort((x, y) => x - y); v = a[a.length >> 1] * strength; sum += Math.abs(raw[k]); cnt++;
+      }
+      g += (v - g) * (voiced[k] ? 0.5 : 0.15); corr[k] = g; // なめらかに（急に変えるとケロケロした音になる）
+    }
+    const at = (t) => { const x = (t * sr - win / 2) / hop, i = Math.floor(x); if (i < 0) return corr[0]; if (i >= n - 1) return corr[n - 1]; const f = x - i; return corr[i] * (1 - f) + corr[i + 1] * f; };
+    return { at, voiced: cnt, avgDev: cnt ? sum / cnt : 0 };
+  }
+  // 測った音程のまわりを細かく調べ直して、正確にする（周期を0.05サンプルきざみで）
+  function refinePitch(x, sr, f) {
+    const T = sr / f, L = x.length - Math.ceil(T + 3); if (L < 64) return f;
+    let best = -Infinity, bt = T;
+    for (let tau = T - 1.5; tau <= T + 1.5; tau += 0.05) {
+      let c = 0, e1 = 0, e2 = 0;
+      for (let i = 0; i < L; i++) { const j = i + tau, k = Math.floor(j), q = j - k, y = x[k] * (1 - q) + x[k + 1] * q; c += x[i] * y; e1 += x[i] * x[i]; e2 += y * y; }
+      const r = c / Math.sqrt(e1 * e2 + 1e-12); if (r > best) { best = r; bt = tau; }
+    }
+    return sr / bt;
+  }
+  let pbLastAuto = null;
+  const PB_LABEL = { up: () => `一定に+${pbAmt}セント`, down: () => `一定に−${pbAmt}セント`, scoop: () => 'しゃくり', rise: () => 'だんだん上げる', fall: () => 'フォール', vib: () => 'ビブラート', auto: () => '音程を自動で合わせる' };
+  function pbFx() {
+    const shape = pbShape, A = pbAmt, strength = pbAutoS;
+    return { heavy: true, noStrength: true, forceSel: true, name: `ピッチベンド（${PB_LABEL[shape]()}）`, proc: (seg) => {
+      const dur = seg.duration; let fn;
+      if (shape === 'auto') { const ac = autoTuneCurve(seg, strength); pbLastAuto = ac; fn = (t) => ac.at(t); }
+      else { const cf = pbCurve(shape, A); fn = (t) => cf(t / dur, t); }
+      const out = pitchBend(chansOf(seg), seg.sampleRate, fn);
+      return mapCh(seg, seg.length, (_, o, c) => o.set(out[c]));
+    } };
+  }
+  // カーブの図
+  function drawPbCurve(cv, shape, A, dur, small) {
+    const { w, h, dpr } = fitCanvas(cv); if (w < 10) return;
+    const g = cv.getContext('2d'); g.clearRect(0, 0, w, h);
+    const mid = h / 2, amp = h * 0.38, maxA = small ? A : Math.max(A, 100);
+    g.fillStyle = cssVar('--border'); g.fillRect(0, mid, w, Math.max(1, dpr));
+    if (shape === 'auto') {
+      g.strokeStyle = cssVar('--accent'); g.lineWidth = 2 * dpr; g.beginPath();
+      for (let x = 0; x <= w; x += 2) { const y = mid - Math.sin(x / w * 9) * amp * 0.5 * (1 - x / w); x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
+      if (!small) { g.fillStyle = cssVar('--muted'); g.font = `${11 * dpr}px sans-serif`; g.fillText('ずれた分だけ、正しい音程へ寄せます', 8 * dpr, 16 * dpr); }
+      return;
+    }
+    const cf = pbCurve(shape, A), D = dur || 2;
+    const grad = g.createLinearGradient(0, 0, w, 0); grad.addColorStop(0, cssVar('--accent')); grad.addColorStop(1, cssVar('--accent-2'));
+    g.strokeStyle = grad; g.lineWidth = (small ? 2 : 3) * dpr; g.lineJoin = 'round'; g.beginPath();
+    for (let x = 0; x <= w; x += 1) { const u = x / w, c = cf(u, u * D), y = mid - c / maxA * amp; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+    if (!small) {
+      g.fillStyle = cssVar('--muted'); g.font = `${10 * dpr}px sans-serif`; g.textBaseline = 'top';
+      g.fillText(`+${maxA}`, 4 * dpr, mid - amp - 2 * dpr); g.fillText('0', 4 * dpr, mid + 2 * dpr); g.fillText(`−${maxA}`, 4 * dpr, mid + amp - 12 * dpr);
+      g.textAlign = 'right'; g.fillText(`囲んだ所 ${fmtTime(D)}`, w - 6 * dpr, h - 14 * dpr); g.textAlign = 'left';
+    }
+  }
+  function pbUI() {
+    document.querySelectorAll('#pbShapes button').forEach(b => b.classList.toggle('on', b.dataset.pb === pbShape));
+    $('pbAmtRow').classList.toggle('hidden', pbShape === 'auto');
+    $('pbAutoRow').classList.toggle('hidden', pbShape !== 'auto');
+    $('pbAmtV').textContent = `${pbAmt}セント${pbAmt % 100 === 0 ? `（半音${pbAmt / 100}つ）` : ''}`;
+    $('pbAutoV').textContent = `${Math.round(pbAutoS * 100)}%`;
+    requestAnimationFrame(() => {
+      drawPbCurve($('pbCurve'), pbShape, pbAmt, audioBuffer ? selEnd - selStart : 2, false);
+      document.querySelectorAll('#pbShapes button canvas').forEach(cv => drawPbCurve(cv, cv.parentElement.dataset.pb, 100, 2, true));
+    });
+  }
+  document.querySelectorAll('#pbShapes button').forEach(b => b.addEventListener('click', () => { pbShape = b.dataset.pb; pbUI(); vibrate(8); }));
+  $('pbAmt').addEventListener('input', (e) => { pbAmt = +e.target.value; pbUI(); });
+  $('pbAutoS').addEventListener('input', (e) => { pbAutoS = +e.target.value / 100; pbUI(); });
+  $('pbCard').addEventListener('toggle', () => { if ($('pbCard').open) pbUI(); });
+  function pbReady() {
+    if (!audioBuffer) return false;
+    const len = selEnd - selStart;
+    if (pbShape === 'auto' && len > 30 && !confirm(`囲んだ所が${Math.round(len)}秒あります。長いと時間がかかります。続けますか？`)) return false;
+    return true;
+  }
+  $('pbTry').addEventListener('click', () => { if (pbReady()) tryFx(pbFx()); });
+  $('pbApply').addEventListener('click', async () => {
+    if (!pbReady()) return;
+    $('pbNote').textContent = '処理しています…';
+    pbLastAuto = null;
+    await applyFx(pbFx());
+    let msg = fxNote.textContent;
+    if (pbShape === 'auto' && pbLastAuto) msg = pbLastAuto.voiced ? `平均 ${Math.round(pbLastAuto.avgDev)} セントのずれを直しました。元に戻すで取り消せます` : '音程がうまく測れませんでした（のばした音や単音のほうが測りやすいです）';
+    $('pbNote').textContent = msg;
+  });
+  // ▼の位置にある1音を自動で囲む（音量と音程が続いている所）
+  function noteAround(t) {
+    const sr = audioBuffer.sampleRate, d = mixOf(audioBuffer), hop = Math.round(sr * 0.02), win = 2048;
+    const last = Math.floor((d.length - win) / hop); if (last < 1) return null;
+    const k0 = Math.max(0, Math.min(last, Math.round((t * sr - win / 2) / hop))), span = Math.round(3 * sr / hop);
+    const memo = new Map();
+    const fr = (k) => {
+      if (memo.has(k)) return memo.get(k);
+      const seg = d.subarray(k * hop, k * hop + win); let e = 0; for (let i = 0; i < seg.length; i++) e += seg[i] * seg[i];
+      const r = { rms: Math.sqrt(e / win), f: autoCorrelate(seg, sr) }; memo.set(k, r); return r;
+    };
+    const c = fr(k0); if (c.rms < 0.004) return null;
+    const ok = (x) => x.rms > c.rms * 0.25 && (c.f <= 0 || (x.f > 0 && Math.abs(1200 * Math.log2(x.f / c.f)) < 70));
+    let a = k0, b = k0;
+    while (a - 1 >= Math.max(0, k0 - span) && ok(fr(a - 1))) a--;
+    while (b + 1 <= Math.min(last, k0 + span) && ok(fr(b + 1))) b++;
+    const s0 = (a * hop + win / 2 - hop / 2) / sr - 0.03, e0 = (b * hop + win / 2 + hop / 2) / sr + 0.03;
+    return [Math.max(0, s0), Math.min(audioBuffer.duration, e0)];
+  }
+  $('pbPick').addEventListener('click', () => {
+    if (!audioBuffer) return;
+    stopPreview();
+    const r = noteAround(cursorT);
+    if (!r) { $('pbNote').textContent = '▼の位置に音がありません。波形をタップして、音のある所に▼を動かしてね'; return; }
+    clearActiveSeg(); setSelection(r[0], r[1]); setCursor(r[0]); pbUI();
+    $('pbNote').textContent = `▼の位置の音（${fmtTime(r[0])}〜${fmtTime(r[1])}）を囲みました。曲げ方を選んで「かける」`;
+    vibrate(10);
+  });
 
   // ---------- マイク選択（Bluetooth通話化を避けて内蔵マイク優先） ----------
   const micSelect = $('micSelect');
