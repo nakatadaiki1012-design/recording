@@ -2775,6 +2775,15 @@
       c.threshold.value = -10 - 14 * k; c.ratio.value = 1 + 3 * k; c.attack.value = 0.003; c.release.value = 0.25;
       const g = off.createGain(); g.gain.value = 1 + 0.5 * k; src.connect(c); c.connect(g); g.connect(off.destination);
     }},
+    // すっきりEQ：ゴロゴロ（45Hz以下）を切り、こもり（350Hzあたり）を少し下げ、明るさ（3kHz）とつや（10kHz〜）を少し足す
+    clearEQ: { tail: 0, name: 'すっきりEQ', build: (off, src) => {
+      const k = K(), hp = off.createBiquadFilter(), mud = off.createBiquadFilter(), pres = off.createBiquadFilter(), air = off.createBiquadFilter();
+      hp.type = 'highpass'; hp.frequency.value = 45; hp.Q.value = 0.7;
+      mud.type = 'peaking'; mud.frequency.value = 350; mud.Q.value = 1.0; mud.gain.value = -2.5 * k;
+      pres.type = 'peaking'; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = 1.8 * k;
+      air.type = 'highshelf'; air.frequency.value = 10000; air.gain.value = 2.5 * k;
+      src.connect(hp); hp.connect(mud); mud.connect(pres); pres.connect(air); air.connect(off.destination);
+    }},
     bass: { tail: 0, name: '低音＋', build: (off, src) => {
       const f = off.createBiquadFilter(); f.type = 'lowshelf'; f.frequency.value = 220; f.gain.value = 12 * fxS; // 0〜12dB
       src.connect(f); f.connect(off.destination);
@@ -2845,6 +2854,8 @@
     chipmunk: { tail: 0, rate: () => 1 + 0.5 * K(), timeChange: true, name: 'テープ早回し', build: (off, src) => src.connect(off.destination) },
     // --- おまかせ ---
     utaite: { name: '歌ってみた仕上げ', noStrength: true, chain: ['lowcut', 'denoise', 'comp', 'room', 'normalize'], chainS: 0.4 },
+    // 吹奏楽・合奏向け：こもり（中低音）を少し減らし、つやを足し、ひかえめなホールの響き、音量を仕上げる
+    ensemble: { name: '合奏を聴きやすく', noStrength: true, chain: [['clearEQ', 0.5], ['revhall', 0.22], ['normalize', 0.76]] },
     reverse: { name: '逆再生', timeChange: true, noStrength: true, proc: (b) => mapCh(b, b.length, (d, o) => { for (let i = 0, n = d.length; i < n; i++) o[i] = d[n - 1 - i]; }) },
     trimsil: { name: '無音を詰める', timeChange: true, proc: (b) => trimSilenceProc(b) }
   };
@@ -2948,7 +2959,8 @@
     let out;
     if (fx.chain) { // いくつかのエフェクトを順番に（決まった強さで）
       const keep = fxS; fxS = fx.chainS ?? fxS;
-      try { let b = buffer; for (const k of fx.chain) b = await renderFx(b, FX[k]); return b; } finally { fxS = keep; }
+      // chain の中身は 'エフェクト名' か ['エフェクト名', 強さ(0〜1)]
+      try { let b = buffer; for (const it of fx.chain) { const [k, st] = Array.isArray(it) ? it : [it, fx.chainS ?? keep]; fxS = st; b = await renderFx(b, FX[k]); } return b; } finally { fxS = keep; }
     }
     if (fx.heavy) await new Promise(r => setTimeout(r, 30)); // 「処理中」の表示を先に出す
     if (fx.proc) {

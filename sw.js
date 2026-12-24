@@ -1,5 +1,5 @@
 // Hibiki のオフライン用。アプリ本体を端末に保存しておき、電波がなくても開けるようにする
-const CACHE = 'hibiki-v5';
+const CACHE = 'hibiki-v6';
 const FILES = ['./', './index.html', './app.css', './app.js', './vendor/lame.min.js', './mp3-worker.js', './lib/zip.js', './lib/dsp.js', './lib/recorder.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

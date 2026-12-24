@@ -74,6 +74,8 @@ function makeWav(file) {
     await p.evaluate(() => { document.getElementById('fxTry').checked = false; });
     await p.C('[data-fx="room"]'); await p.waitForTimeout(1500);
     ok((await p.evaluate(() => document.getElementById('fxNote').textContent)).includes('かけました'), 'エフェクトをかけられる');
+    await p.C('[data-fx="ensemble"]'); await p.waitForTimeout(2500);
+    ok((await p.evaluate(() => document.getElementById('fxNote').textContent)).includes('合奏を聴きやすく'), '「合奏を聴きやすく」をかけられる');
     await p.C('.kp-b[data-key="1"]'); await p.C('#kpApply'); await p.waitForTimeout(2500);
     ok((await p.evaluate(() => document.getElementById('kpNote').textContent)).includes('キー+1'), 'キーを変えられる');
     // きせかえ・練習
