@@ -509,6 +509,46 @@
     <div id="pbNote" class="lt-note"></div>
   </details>
 
+  <!-- 🧭 区間レシピ（整音オートメーション・非破壊） -->
+  <details class="card hidden fold" id="rcCard" data-tab="edit">
+    <summary><h2>🧭 区間レシピ（整音オートメーション）</h2></summary>
+    <p class="hint" style="margin-top:0">元の音は書き換えません。時刻（mm:ss）の区間ごとに「音量・EQ・音程・テンポ」を決めて「加工後」を作り、<b>元（Bypass）⇄ 加工後</b>をいつでも切り替えて聴きくらべられます。</p>
+    <canvas id="rcTimeline" class="rc-timeline" aria-label="区間のタイムライン（タップで再生位置・区間を選ぶ）"></canvas>
+    <div class="rc-legend"><span class="t-gain">音量</span><span class="t-eq">EQ</span><span class="t-pitch">音程</span><span class="t-tempo">テンポ</span><span class="t-note">メモ</span><span class="off">灰色＝OFF</span></div>
+    <div class="rc-add">
+      <select id="rcAddType" aria-label="追加する区間の種別">
+        <option value="eq">EQ（＋リミッター）</option><option value="gain">音量オートメーション</option>
+        <option value="pitch">音程補正（初期OFF）</option><option value="tempo">テンポ補正（初期OFF）</option><option value="note">メモ</option>
+      </select>
+      <button id="rcAdd" class="btn">＋ 選んだ範囲（始〜終）を区間にする</button>
+    </div>
+    <div id="rcList" class="rc-list"></div>
+    <div class="kp-row col">
+      <div class="kp-top"><span class="kp-l">境目のクロスフェード</span><b id="rcFadeV">30ms</b></div>
+      <input type="range" id="rcFade" class="look-range" min="15" max="50" step="1" value="30" aria-label="クロスフェードの長さ">
+    </div>
+    <button id="rcRender" class="btn primary" style="width:100%;margin-top:10px">🔄 加工後を作る（元の音は変わりません）</button>
+    <div class="rc-ab">
+      <button id="rcPlay" class="btn" aria-label="再生／停止">▶ 再生</button>
+      <div class="seg seg2" id="rcAB"><button data-ab="src">元（Bypass）</button><button data-ab="out" class="on">加工後</button></div>
+    </div>
+    <div id="rcPos" class="lt-note"></div>
+    <div id="rcReport" class="rc-report"></div>
+    <label class="time-check"><input type="checkbox" id="rcProtect" checked> 書き出すとき、ピークを −1dBFS におさえる（クリッピング防止）</label>
+    <div class="look-row">
+      <button id="rcExport" class="btn">💾 加工後を書き出す</button>
+      <button id="rcApply" class="btn">✅ 編集画面に反映（元に戻す可）</button>
+    </div>
+    <details class="sub" id="rcJsonBox">
+      <summary>📄 レシピの JSON（読み込み・書き出し）</summary>
+      <textarea id="rcJson" class="stt-text" rows="8" spellcheck="false" placeholder='{"regions":[{"start":"00:45","end":"01:10","type":"eq","params":{"bands":[{"type":"peaking","freq":300,"gain":-2.5,"q":1}]}}]}'></textarea>
+      <div class="look-row"><button id="rcJsonLoad" class="btn">⬆ この JSON を読み込む</button><button id="rcJsonShow" class="btn">⬇ 今のレシピを表示</button></div>
+      <div class="look-row"><button id="rcSample" class="btn">📦 サンプルを読み込む</button><button id="rcFileBtn" class="btn">📂 ファイルから</button><button id="rcSave" class="btn">💾 JSON を保存</button></div>
+      <input type="file" id="rcFile" accept=".json,application/json" hidden>
+      <div id="rcJsonNote" class="mc-note"></div>
+    </details>
+  </details>
+
   <!-- 3. ファイル名 & 保存 -->
   <section id="saveCard" class="card disabled hidden" data-tab="edit">
     <h2>💾 保存</h2>
@@ -831,6 +871,7 @@
 <script src="lib/zip.js"></script>
 <script src="lib/dsp.js"></script>
 <script src="lib/recorder.js"></script>
+<script src="lib/recipe.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "fadeMs": 30,
+  "regions": [
+    {
+      "id": "hard-highs",
+      "start": "00:00",
+      "end": "00:18",
+      "type": "eq",
+      "enabled": true,
+      "label": "強奏時の高域の硬さを抑える",
+      "params": {
+        "bands": [
+          { "type": "highshelf", "freq": 6000, "gain": -3, "q": 0.7 },
+          { "type": "peaking", "freq": 3500, "gain": -2, "q": 1.2 }
+        ],
+        "limiter": { "enabled": true, "thresholdDb": -3 }
+      }
+    },
+    {
+      "id": "lowmid-mud",
+      "start": "00:45",
+      "end": "01:10",
+      "type": "eq",
+      "enabled": true,
+      "label": "中低域の濁りを軽く整理",
+      "params": {
+        "bands": [ { "type": "peaking", "freq": 300, "gain": -2.5, "q": 1.0 } ],
+        "limiter": { "enabled": false, "thresholdDb": -3 }
+      }
+    },
+    {
+      "id": "lowmid-gain",
+      "start": "00:45",
+      "end": "01:10",
+      "type": "gain",
+      "enabled": true,
+      "label": "音量オートメーションで輪郭を出す",
+      "params": { "fromDb": 0, "toDb": 1.5 }
+    },
+    {
+      "id": "pitch-check",
+      "start": "01:30",
+      "end": "01:42",
+      "type": "pitch",
+      "enabled": false,
+      "label": "音程の違和感が疑われる区間（初期はOFF・極小幅）",
+      "params": { "cents": -5 }
+    },
+    {
+      "id": "tempo-rush",
+      "start": "02:05",
+      "end": "02:20",
+      "type": "tempo",
+      "enabled": false,
+      "label": "テンポの揺れ・走りの微補正（初期はOFF）",
+      "params": { "tempoPct": 98.5 }
+    },
+    {
+      "id": "memo",
+      "start": "02:30",
+      "end": "02:31",
+      "type": "note",
+      "enabled": true,
+      "label": "メモ：ここからサビ。処理はしない",
+      "params": {}
+    }
+  ]
+}

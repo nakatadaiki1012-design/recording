@@ -1082,3 +1082,45 @@
 #pbShapes button canvas { height: 26px; }
 #pbShapes button.wide2 { grid-column: span 2; flex-direction: row; gap: 8px; min-height: 56px; }
 .pb-curve { width: 100%; height: 120px; display: block; margin-top: 10px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border); }
+
+/* ---- 🧭 区間レシピ ---- */
+.rc-timeline { width: 100%; height: 128px; display: block; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border); touch-action: none; cursor: pointer; }
+.rc-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: .66rem; font-weight: 800; }
+.rc-legend span { padding: 2px 8px; border-radius: 999px; color: #fff; }
+.rc-legend .off { background: #9a9aa8; }
+.t-gain { --tc: #2f9e6e; } .t-eq { --tc: #4a63e7; } .t-pitch { --tc: #d6487a; } .t-tempo { --tc: #e08a1e; } .t-note { --tc: #7b7b8f; }
+.rc-legend span[class^="t-"] { background: var(--tc); }
+.rc-add { display: flex; gap: 8px; margin-top: 10px; }
+.rc-add select { font: inherit; font-size: .82rem; border-radius: 12px; padding: 0 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); min-width: 0; flex: 0 0 42%; }
+.rc-add .btn { flex: 1; min-height: 46px; font-size: .82rem; }
+.rc-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.rc-empty { font-size: .8rem; color: var(--muted); text-align: center; padding: 10px; }
+.rc-item { border: 1.5px solid var(--border); border-left: 6px solid var(--tc); border-radius: 14px; padding: 8px 10px; background: var(--panel-2); }
+.rc-item.off { border-left-color: #9a9aa8; opacity: .72; }
+.rc-item.sel { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.rc-row1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rc-row1 .rc-type { font-size: .74rem; font-weight: 900; color: #fff; background: var(--tc); padding: 2px 8px; border-radius: 999px; }
+.rc-item.off .rc-type { background: #9a9aa8; }
+.rc-en { display: flex; align-items: center; gap: 4px; font-size: .74rem; font-weight: 800; }
+.rc-en input { width: 20px; height: 20px; }
+.rc-tc { width: 76px; font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+.rc-mini { font: inherit; font-size: .72rem; font-weight: 800; padding: 5px 8px; border-radius: 9px; border: 1px solid var(--btn-b); background: var(--btn); color: var(--text); cursor: pointer; }
+.rc-label { width: 100%; margin-top: 6px; font: inherit; font-size: 16px; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+.rc-params { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; font-size: .78rem; }
+.rc-params .rc-f { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rc-params input[type=number] { width: 72px; font: inherit; font-size: 16px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+.rc-params select { font: inherit; font-size: .78rem; padding: 4px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+.rc-params input[type=range] { flex: 1; min-width: 120px; accent-color: var(--tc); }
+.rc-risk { margin-top: 6px; font-size: .72rem; font-weight: 700; color: #c2410c; background: rgba(234,88,12,.1); border-radius: 8px; padding: 5px 8px; }
+.rc-risk:empty { display: none; }
+.rc-ab { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; margin-top: 10px; align-items: stretch; }
+.rc-ab .seg { margin-top: 0; }
+.rc-ab .seg button { height: auto; min-height: 50px; }
+.rc-report { margin-top: 10px; font-size: .74rem; }
+.rc-report .rc-sum { padding: 8px 10px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); line-height: 1.6; }
+.rc-report .rc-sum.bad { border-color: #e11d48; background: rgba(225,29,72,.08); }
+.rc-report table { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.rc-report th, .rc-report td { border-bottom: 1px solid var(--border); padding: 5px 4px; text-align: left; vertical-align: top; }
+.rc-report th { color: var(--muted); font-weight: 800; font-size: .68rem; }
+.rc-report .ng { color: #e11d48; font-weight: 900; }
+.rc-report .warn { color: #c2410c; }

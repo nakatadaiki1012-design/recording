@@ -520,6 +520,7 @@
   // 録音データを受け取って編集できる状態にする（PCM/圧縮 共通）
   async function finalizeRecording(rawBuf, keepStereo) {
     autoName = null;
+    if (typeof rcReset === 'function') try { rcReset(); } catch (_) {}
     try { audioBuffer = await toMonoLowRate(rawBuf, keepStereo); }
     catch (e) { statusEl.textContent = '音声の処理に失敗しました'; toast('音声の処理に失敗しました', 'err'); return; }
     timerEl.textContent = fmtTimer(audioBuffer.duration);
@@ -2668,6 +2669,7 @@
     fxCard.classList.toggle('hidden', !has);
     $('kpCard').classList.toggle('hidden', !has);
     $('pbCard').classList.toggle('hidden', !has);
+    $('rcCard').classList.toggle('hidden', !has);
     saveCard.classList.toggle('hidden', !has);
   }
   $('toRecBtn').addEventListener('click', () => { showTab('rec'); recBtn.click(); });
@@ -3311,6 +3313,258 @@
     $('pbNote').textContent = `▼の位置の音（${fmtTime(r[0])}〜${fmtTime(r[1])}）を囲みました。曲げ方を選んで「かける」`;
     vibrate(10);
   });
+
+  // ---------- 🧭 区間レシピ（整音オートメーション・非破壊） ----------
+  // 元の音（audioBuffer）は書き換えず、レシピから「加工後」を別に作って聴きくらべる
+  const RC = window.HibikiRecipe;
+  let recipe = { version: 1, fadeMs: 30, regions: [] };
+  try { const saved = loadPref('recipe', ''); if (saved) { const r = RC.parse(saved); if (r.recipe) recipe = r.recipe; } } catch (_) {}
+  let rcResult = null, rcBase = null, rcSelId = null;
+  const rcStale = () => !rcResult || rcBase !== audioBuffer || rcResult.version !== rcVersion;
+  let rcVersion = 0;
+  function rcChanged(rebuild) {
+    rcVersion++; savePref('recipe', RC.toJSON(recipe));
+    if (rebuild) rcRenderList();
+    rcUpdateState(); drawRcTimeline();
+  }
+  function rcReset() { abStop(); rcResult = null; rcBase = null; $('rcReport').innerHTML = ''; rcUpdateState(); }
+  const TC = (s) => RC.fmtTC(s, 1);
+  const esc = (t) => escHtml(String(t));
+  function rcParamsHTML(r) {
+    const p = r.params;
+    if (r.type === 'gain') return `<div class="rc-f">はじめ <input type="number" step="0.5" min="-12" max="6" data-p="fromDb" value="${p.fromDb}">dB → おわり <input type="number" step="0.5" min="-12" max="6" data-p="toDb" value="${p.toDb}">dB <small>（−12〜+6）</small></div>`;
+    if (r.type === 'eq') {
+      const opt = (t) => RC.EQ_TYPES.map(x => `<option value="${x}"${x === t ? ' selected' : ''}>${RC.EQN[x]}</option>`).join('');
+      return p.bands.map((b, k) => `<div class="rc-f"><select data-b="${k}" data-bk="type">${opt(b.type)}</select><input type="number" min="20" max="20000" step="10" data-b="${k}" data-bk="freq" value="${b.freq}">Hz <input type="number" min="-12" max="6" step="0.5" data-b="${k}" data-bk="gain" value="${b.gain}">dB Q<input type="number" min="0.1" max="18" step="0.1" data-b="${k}" data-bk="q" value="${b.q}"><button class="rc-mini" data-act="delband" data-b="${k}">×</button></div>`).join('') +
+        `<div class="rc-f"><button class="rc-mini" data-act="addband">＋ 帯域</button><label class="rc-en"><input type="checkbox" data-p="limiter.enabled"${p.limiter.enabled ? ' checked' : ''}> リミッター</label> しきい値 <input type="number" min="-24" max="0" step="0.5" data-p="limiter.thresholdDb" value="${p.limiter.thresholdDb}">dB</div>`;
+    }
+    if (r.type === 'pitch') return `<div class="rc-f">音程 <input type="range" min="-50" max="50" step="1" data-p="cents" value="${p.cents}"><b data-v="cents">${p.cents > 0 ? '+' : ''}${p.cents}セント</b></div><small>上限 ±50セント（半音の半分）。初期は OFF。長さは変わりません。</small>`;
+    if (r.type === 'tempo') return `<div class="rc-f">テンポ <input type="range" min="94" max="106" step="0.5" data-p="tempoPct" value="${p.tempoPct}"><b data-v="tempoPct">${p.tempoPct}%</b></div><small>上限 ±6%。初期は OFF。100%より小さいとゆっくり（走りを抑える）。区間の長さが変わり、後ろの時刻がずれます。</small>`;
+    return '';
+  }
+  function rcRenderList() {
+    const el = $('rcList');
+    if (!recipe.regions.length) { el.innerHTML = '<p class="rc-empty">まだ区間がありません。「始」「終」で範囲を選んで「＋」を押すか、JSON を読み込んでね。</p>'; return; }
+    el.innerHTML = recipe.regions.map(r => `<div class="rc-item t-${r.type}${r.enabled ? '' : ' off'}${r.id === rcSelId ? ' sel' : ''}" data-id="${esc(r.id)}">
+      <div class="rc-row1"><label class="rc-en"><input type="checkbox" data-k="enabled"${r.enabled ? ' checked' : ''}> ON</label><span class="rc-type">${RC.TYPE_LABEL[r.type]}</span>
+      <input class="rc-tc" data-k="start" value="${TC(r.start)}" aria-label="始まり（mm:ss）">〜<input class="rc-tc" data-k="end" value="${TC(r.end)}" aria-label="終わり（mm:ss）">
+      <button class="rc-mini" data-act="fromSel" title="今の「始」「終」を入れる">📍範囲</button><button class="rc-mini" data-act="toSel" title="この区間を選んで聴く">🎧</button><button class="rc-mini" data-act="del" aria-label="この区間を消す">🗑</button></div>
+      <input class="rc-label" data-k="label" value="${esc(r.label)}" placeholder="メモ（何のための処理？）">
+      <div class="rc-params">${rcParamsHTML(r)}</div>
+      <div class="rc-risk">${r.enabled && RC.riskOf(r) ? '⚠️ ' + esc(RC.riskOf(r)) : ''}</div></div>`).join('');
+  }
+  const rcFind = (el) => { const it = el.closest('.rc-item'); return it ? recipe.regions.find(r => r.id === it.dataset.id) : null; };
+  const rcList = $('rcList');
+  rcList.addEventListener('input', (e) => {
+    const r = rcFind(e.target); if (!r) return;
+    const t = e.target, p = t.dataset.p;
+    if (t.type === 'range' && p) { r.params[p] = +t.value; const v = t.closest('.rc-item').querySelector(`[data-v="${p}"]`); if (v) v.textContent = p === 'cents' ? `${+t.value > 0 ? '+' : ''}${t.value}セント` : `${t.value}%`; t.closest('.rc-item').querySelector('.rc-risk').textContent = r.enabled && RC.riskOf(r) ? '⚠️ ' + RC.riskOf(r) : ''; rcChanged(false); }
+  });
+  rcList.addEventListener('change', (e) => {
+    const r = rcFind(e.target); if (!r) return;
+    const t = e.target, k = t.dataset.k, p = t.dataset.p, bk = t.dataset.bk;
+    if (k === 'enabled') { r.enabled = t.checked; if (r.enabled && RC.riskOf(r) && r.type !== 'tempo' && !confirm(RC.riskOf(r) + '\nこの区間を ON にしますか？')) r.enabled = false; rcChanged(true); return; }
+    if (k === 'start' || k === 'end') {
+      const v = RC.parseTC(t.value);
+      if (!isFinite(v)) { toast('時刻は「01:30」や「1:30.5」の形で入れてね', 'err'); t.value = TC(r[k]); return; }
+      r[k] = Math.min(v, audioBuffer ? audioBuffer.duration : v);
+      if (r.end < r.start) { const x = r.start; r.start = r.end; r.end = x; }
+      rcChanged(true); return;
+    }
+    if (k === 'label') { r.label = t.value.slice(0, 80); rcChanged(false); return; }
+    if (bk !== undefined) { const b = r.params.bands[+t.dataset.b]; b[bk] = bk === 'type' ? t.value : +t.value; }
+    else if (p === 'limiter.enabled') r.params.limiter.enabled = t.checked;
+    else if (p === 'limiter.thresholdDb') r.params.limiter.thresholdDb = +t.value;
+    else if (p) r.params[p] = +t.value;
+    // 上限に合わせて点検しなおす
+    const chk = RC.parse({ fadeMs: recipe.fadeMs, regions: [Object.assign({}, r, { start: r.start, end: r.end })] });
+    if (chk.recipe && chk.recipe.regions[0]) { r.params = chk.recipe.regions[0].params; if (chk.warnings.length) toast(chk.warnings[0].replace(/^区間1: /, ''), 'err'); }
+    rcChanged(true);
+  });
+  rcList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]'); if (!btn) { const r = rcFind(e.target); if (r && rcSelId !== r.id) { rcSelId = r.id; drawRcTimeline(); rcList.querySelectorAll('.rc-item').forEach(x => x.classList.toggle('sel', x.dataset.id === rcSelId)); } return; }
+    const r = rcFind(btn); if (!r) return;
+    const act = btn.dataset.act;
+    if (act === 'del') { if (!confirm('この区間を消しますか？')) return; recipe.regions = recipe.regions.filter(x => x !== r); rcChanged(true); }
+    else if (act === 'fromSel') { if (!audioBuffer) return; r.start = selStart; r.end = selEnd; rcChanged(true); }
+    else if (act === 'toSel') { if (!audioBuffer) return; clearActiveSeg(); setSelection(r.start, Math.min(r.end, audioBuffer.duration)); setCursor(r.start); rcSelId = r.id; abSeek(r.start); drawRcTimeline(); }
+    else if (act === 'addband') { if (r.params.bands.length >= 6) return; r.params.bands.push({ type: 'peaking', freq: 1000, gain: -2, q: 1 }); rcChanged(true); }
+    else if (act === 'delband') { r.params.bands.splice(+btn.dataset.b, 1); rcChanged(true); }
+  });
+  $('rcAdd').addEventListener('click', () => {
+    if (!audioBuffer) return;
+    const type = $('rcAddType').value;
+    const r = { id: RC.newId(), type, start: selStart, end: selEnd, enabled: !(type === 'pitch' || type === 'tempo'), label: '', params: RC.defaultParams(type) };
+    if (type !== 'note' && selEnd - selStart < 0.1) { toast('もう少し長い範囲を選んでね', 'err'); return; }
+    recipe.regions.push(r); recipe.regions.sort((a, b) => a.start - b.start); rcSelId = r.id;
+    rcChanged(true);
+    toast(`${RC.TYPE_LABEL[type]}の区間（${TC(r.start)}〜${TC(r.end)}）を足しました${r.enabled ? '' : '（初期は OFF）'}`, 'ok');
+  });
+  $('rcFade').addEventListener('input', (e) => { recipe.fadeMs = +e.target.value; $('rcFadeV').textContent = recipe.fadeMs + 'ms'; rcChanged(false); });
+
+  // タイムライン：上に波形、下に種別ごとの帯。タップで区間を選ぶ／再生位置を動かす
+  const RC_LANES = ['eq', 'gain', 'pitch', 'tempo', 'note'];
+  const RC_COL = { gain: '#2f9e6e', eq: '#4a63e7', pitch: '#d6487a', tempo: '#e08a1e', note: '#7b7b8f' };
+  function drawRcTimeline() {
+    const cv = $('rcTimeline'); const { w, h, dpr } = fitCanvas(cv); if (w < 10) return;
+    const g = cv.getContext('2d'); g.clearRect(0, 0, w, h);
+    if (!audioBuffer) return;
+    const dur = audioBuffer.duration, wh = h * 0.42, laneTop = wh + 6 * dpr, laneH = (h - laneTop - 4 * dpr) / RC_LANES.length;
+    const pc = peakCacheOf(audioBuffer), per = pc.mn.length / w;
+    g.fillStyle = cssVar('--wave');
+    for (let x = 0; x < w; x++) { let mx = 0; for (let i = Math.floor(x * per); i < Math.min(pc.mn.length, Math.floor((x + 1) * per)); i++) mx = Math.max(mx, -pc.mn[i], pc.mx[i]); const a = mx / (pc.peak || 1) * wh / 2; g.fillRect(x, wh / 2 - a, 1, Math.max(1, a * 2)); }
+    g.fillStyle = cssVar('--muted'); g.font = `${9 * dpr}px sans-serif`; g.textBaseline = 'top';
+    const step = dur > 240 ? 60 : dur > 60 ? 30 : 10;
+    for (let t = 0; t < dur; t += step) { const x = t / dur * w; g.fillRect(x, wh, dpr, 4 * dpr); g.fillText(RC.fmtTC(t, 0), x + 2 * dpr, wh - 11 * dpr); }
+    recipe.regions.forEach(r => {
+      const lane = RC_LANES.indexOf(r.type), y = laneTop + lane * laneH, x1 = r.start / dur * w, x2 = Math.max(x1 + 3 * dpr, Math.min(r.end, dur) / dur * w);
+      g.fillStyle = r.enabled ? RC_COL[r.type] : '#a8a8b4'; g.globalAlpha = r.enabled ? 0.9 : 0.5;
+      g.fillRect(x1, y + 1, x2 - x1, laneH - 2); g.globalAlpha = 1;
+      if (r.id === rcSelId) { g.strokeStyle = cssVar('--text'); g.lineWidth = 2 * dpr; g.strokeRect(x1, y + 1, x2 - x1, laneH - 2); }
+      g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x1, 0, x2 - x1, wh);
+    });
+    // 選んでいる範囲と再生位置
+    g.fillStyle = cssVar('--accent') + '22'; g.fillRect(selStart / dur * w, 0, (selEnd - selStart) / dur * w, h);
+    const ps = abSrcPos(); if (ps !== null) { g.fillStyle = '#e11d48'; g.fillRect(ps / dur * w - dpr, 0, 2 * dpr, h); }
+  }
+  $('rcTimeline').addEventListener('pointerdown', (e) => {
+    if (!audioBuffer) return;
+    const rect = $('rcTimeline').getBoundingClientRect(), x = (e.clientX - rect.left) / rect.width, y = (e.clientY - rect.top) / rect.height;
+    const t = Math.max(0, Math.min(audioBuffer.duration, x * audioBuffer.duration));
+    if (y > 0.46) { // 帯の段：その区間を選ぶ
+      const lane = RC_LANES[Math.min(RC_LANES.length - 1, Math.floor((y - 0.46) / 0.54 * RC_LANES.length))];
+      const hit = recipe.regions.find(r => r.type === lane && t >= r.start - 0.5 && t <= r.end + 0.5);
+      if (hit) { rcSelId = hit.id; rcRenderList(); const it = rcList.querySelector(`[data-id="${CSS.escape(hit.id)}"]`); if (it) it.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    }
+    abSeek(t); setCursor(t); drawRcTimeline();
+  });
+
+  // 元（Bypass）⇄ 加工後 の聴きくらべ。切り替えても同じ場所から続ける（テンポ区間の時刻のずれも合わせる）
+  let ab = { mode: 'out', node: null, at: 0, off: 0 };
+  function abBuf(mode) { return mode === 'out' && !rcStale() ? rcResult.buffer : (rcBase === audioBuffer && rcBase) || audioBuffer; }
+  function abPos() { return ab.node ? ab.off + (getCtx().currentTime - ab.at) : ab.off; }
+  function abSrcPos() { if (!audioBuffer) return null; const p = abPos(); return ab.mode === 'out' && !rcStale() ? rcResult.map.toSrc(p) : p; }
+  function abStop() { if (ab.node) { const p = abPos(); try { ab.node.onended = null; ab.node.stop(); } catch (_) {} ab.node = null; ab.off = p; } $('rcPlay').textContent = '▶ 再生'; cancelAnimationFrame(ab.raf); }
+  function abStart(pos) {
+    const ctx = getCtx(); if (ctx.state === 'suspended') ctx.resume();
+    abStop(); stopPreview();
+    const buf = abBuf(ab.mode); if (!buf) return;
+    pos = Math.max(0, Math.min(buf.duration - 0.05, pos));
+    const n = ctx.createBufferSource(); n.buffer = buf; n.connect(ctx.destination); n.start(0, pos);
+    n.onended = () => { if (ab.node === n) { ab.node = null; ab.off = 0; $('rcPlay').textContent = '▶ 再生'; drawRcTimeline(); } };
+    ab.node = n; ab.at = ctx.currentTime; ab.off = pos;
+    $('rcPlay').textContent = '■ 停止';
+    const tick = () => { if (!ab.node) return; rcShowPos(); drawRcTimeline(); ab.raf = requestAnimationFrame(tick); };
+    tick();
+  }
+  function abSeek(srcT) { const p = ab.mode === 'out' && !rcStale() ? rcResult.map.toOut(srcT) : srcT; if (ab.node) abStart(p); else { ab.off = p; rcShowPos(); } }
+  function rcShowPos() {
+    if (!audioBuffer) { $('rcPos').textContent = ''; return; }
+    const s = abSrcPos(), outMode = ab.mode === 'out' && !rcStale();
+    $('rcPos').textContent = `${ab.node ? '再生中' : '停止中'}：${outMode ? '加工後' : '元（Bypass）'} ${TC(abPos())}${outMode && rcResult.map.ops.length ? `（元の時刻 ${TC(s)}）` : ''}`;
+  }
+  $('rcPlay').addEventListener('click', () => { if (!audioBuffer) return; if (ab.node) abStop(); else abStart(ab.off); rcShowPos(); });
+  document.querySelectorAll('#rcAB button').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.ab === 'out' && rcStale()) { toast('先に「加工後を作る」を押してね（レシピを変えたら作り直し）', 'err'); return; }
+    const s = abSrcPos(); ab.mode = b.dataset.ab;
+    document.querySelectorAll('#rcAB button').forEach(x => x.classList.toggle('on', x === b));
+    const p = ab.mode === 'out' ? rcResult.map.toOut(s || 0) : (s || 0);
+    if (ab.node) abStart(p); else ab.off = p;
+    rcShowPos(); drawRcTimeline(); vibrate(8);
+  }));
+  function rcUpdateState() {
+    const stale = rcStale();
+    $('rcRender').textContent = stale ? (rcResult ? '🔄 レシピが変わりました：加工後を作り直す' : '🔄 加工後を作る（元の音は変わりません）') : '✓ 加工後はできています（作り直す）';
+    $('rcRender').classList.toggle('primary', stale);
+    $('rcExport').disabled = $('rcApply').disabled = stale;
+    if (stale && ab.mode === 'out') { const s = abSrcPos(); ab.mode = 'src'; document.querySelectorAll('#rcAB button').forEach(x => x.classList.toggle('on', x.dataset.ab === 'src')); if (ab.node) abStart(s || 0); else ab.off = s || 0; }
+    rcShowPos();
+  }
+
+  // 加工後を作る＋レポート
+  $('rcRender').addEventListener('click', async () => {
+    if (!audioBuffer) return;
+    abStop();
+    const risky = recipe.regions.filter(r => r.enabled && (r.type === 'pitch' || r.type === 'tempo'));
+    busy('🧭 レシピをかけています…', 0);
+    try {
+      const v = rcVersion;
+      const res = await RC.render(audioBuffer, recipe, { pitchBend, wsola, ctx: getCtx(), onProgress: (p) => busy('🧭 レシピをかけています…', p) });
+      res.version = v; rcResult = res; rcBase = audioBuffer;
+    } catch (e) { busy(false); toast('加工後を作れませんでした', 'err'); return; }
+    busy(false);
+    ab.mode = 'out'; document.querySelectorAll('#rcAB button').forEach(x => x.classList.toggle('on', x.dataset.ab === 'out'));
+    ab.off = rcResult.map.toOut(Math.max(0, cursorT));
+    rcShowReport(); rcUpdateState(); drawRcTimeline();
+    toast(`加工後ができました（区間 ${rcResult.report.length}・OFF ${rcResult.skipped}）${risky.length ? '。音程・テンポの区間は特によく聴きくらべてね' : ''}`, 'ok');
+  });
+  const fdb = (v) => (isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(1) : '−∞');
+  function rcReportText() {
+    if (!rcResult) return '';
+    const R = rcResult, lines = [`区間レシピのレポート（${nameInput.value || ''}）`, `全体ピーク：元 ${fdb(R.before.peakDb)} dBFS → 加工後 ${fdb(R.after.peakDb)} dBFS ／ クリッピング：元 ${R.before.clip}・加工後 ${R.after.clip} サンプル`, `長さ：元 ${TC(rcBase.duration)} → 加工後 ${TC(R.buffer.duration)} ／ クロスフェード ${recipe.fadeMs}ms ／ OFF の区間 ${R.skipped}`];
+    R.report.forEach((x, i) => lines.push(`${i + 1}. [${RC.TYPE_LABEL[x.type]}] ${TC(x.start)}〜${TC(x.end)}${x.outStart !== x.start || x.outEnd !== x.end ? `（加工後 ${TC(x.outStart)}〜${TC(x.outEnd)}）` : ''} ${x.label ? '「' + x.label + '」 ' : ''}${x.desc} ／ ピーク ${fdb(x.peakBefore)}→${fdb(x.peakAfter)} dBFS（${fdb(x.peakAfter - x.peakBefore)}dB）／ クリップ ${x.clip}${x.risk ? ' ／ 注意：' + x.risk : ''}`));
+    return lines.join('\n');
+  }
+  function rcShowReport() {
+    const R = rcResult, bad = R.after.clip > 0 || R.after.peakDb > -0.1;
+    $('rcReport').innerHTML = `<div class="rc-sum${bad ? ' bad' : ''}">全体ピーク：元 <b>${fdb(R.before.peakDb)}</b> → 加工後 <b>${fdb(R.after.peakDb)}</b> dBFS<br>クリッピング（0dBFS以上）：元 ${R.before.clip}・加工後 <b class="${R.after.clip ? 'ng' : ''}">${R.after.clip}</b> サンプル${bad ? `<br><span class="ng">⚠️ 0dBFS に近い／超えています。${$('rcProtect').checked ? '書き出すときは −1dBFS におさえます。' : '「ピークをおさえる」をオンにしてね。'}</span>` : ''}<br>長さ：元 ${TC(rcBase.duration)} → 加工後 ${TC(R.buffer.duration)}　OFF の区間：${R.skipped}</div>
+      <table><tr><th>#</th><th>区間</th><th>処理</th><th>ピーク 前→後</th><th>クリップ</th></tr>${R.report.map((x, i) => `<tr><td>${i + 1}</td><td>${TC(x.start)}〜${TC(x.end)}${x.outStart !== x.start || x.outEnd !== x.end ? `<br><small>加工後 ${TC(x.outStart)}〜${TC(x.outEnd)}</small>` : ''}</td><td><b>${RC.TYPE_LABEL[x.type]}</b> ${esc(x.desc)}${x.label ? `<br><small>${esc(x.label)}</small>` : ''}${x.risk ? `<br><small class="warn">⚠️ ${esc(x.risk)}</small>` : ''}</td><td>${fdb(x.peakBefore)}→${fdb(x.peakAfter)}<br><small>${fdb(x.peakAfter - x.peakBefore)}dB</small></td><td class="${x.clip ? 'ng' : ''}">${x.clip ? x.clip + ' ⚠️' : 'なし'}</td></tr>`).join('')}</table>
+      <div class="look-row"><button id="rcCopyReport" class="btn">📋 レポートをコピー</button><button id="rcSaveReport" class="btn">💾 レポートを保存</button></div>`;
+    $('rcCopyReport').onclick = async () => { try { await navigator.clipboard.writeText(rcReportText()); toast('レポートをコピーしました', 'ok'); } catch (_) { toast('コピーできませんでした', 'err'); } };
+    $('rcSaveReport').onclick = () => downloadBlob(new Blob([rcReportText()], { type: 'text/plain' }), `${sanitize(nameInput.value) || 'hibiki'}_レシピレポート.txt`);
+  }
+  // 書き出す：加工後（コピー）にピーク保護をかけて保存。元の音・編集画面はそのまま
+  $('rcExport').addEventListener('click', async () => {
+    if (rcStale()) return;
+    const src = rcResult.buffer, buf = getCtx().createBuffer(src.numberOfChannels, src.length, src.sampleRate);
+    for (let k = 0; k < src.numberOfChannels; k++) buf.getChannelData(k).set(src.getChannelData(k));
+    let note = '';
+    if ($('rcProtect').checked) { const pr = RC.protectPeak(buf, -1); if (pr.changed) note = `（ピーク ${fdb(pr.fromDb)}→−1.0dBFS に全体を ${fdb(pr.gainDb)}dB 下げました）`; }
+    else if (rcResult.after.clip > 0 && !confirm(`加工後に 0dBFS を超える所が ${rcResult.after.clip} サンプルあります（音割れ）。\nこのまま書き出しますか？`)) return;
+    const blob = await encodeAudioAsync(buf, 0, buf.duration, '💾 加工後を書き出し中…');
+    const name = await uniqueName((sanitize(nameInput.value) || defaultName()) + '_レシピ');
+    downloadBlob(blob, name); lastSavedId = await libAdd(name, blob); renderLibrary();
+    showSavedPop(name + note, true);
+  });
+  // 編集画面に反映（元に戻すで取り消せる）。二重にかからないよう、区間はすべて OFF にする
+  $('rcApply').addEventListener('click', () => {
+    if (rcStale()) return;
+    if (!confirm('加工後を編集画面の音にします（「エフェクトを元に戻す」で取り消せます）。\n同じレシピが二重にかからないよう、区間はすべて OFF にします。')) return;
+    abStop(); pushHist();
+    audioBuffer = rcResult.buffer; peaks = null; colorGrid = null;
+    if (rcResult.map.ops.length) markers = [];
+    recipe.regions.forEach(r => { r.enabled = false; });
+    rcResult = null; rcBase = null;
+    timerEl.textContent = fmtTimer(audioBuffer.duration);
+    renderMarkers(); setSelection(0, audioBuffer.duration); saveState();
+    rcChanged(true); $('rcReport').innerHTML = '';
+    fxNote.textContent = '区間レシピを反映しました。元に戻すで取り消せます';
+    toast('区間レシピを反映しました（区間はすべて OFF にしました）', 'ok');
+  });
+  // JSON
+  const rcNote = (t) => { $('rcJsonNote').textContent = t; };
+  function rcLoad(text, from) {
+    const r = RC.parse(text);
+    if (!r.recipe) { rcNote('読み込めませんでした：' + r.warnings.join(' / ')); toast('レシピを読み込めませんでした', 'err'); return; }
+    if (recipe.regions.length && !confirm(`今の区間（${recipe.regions.length}こ）を、読み込んだレシピに置きかえますか？`)) return;
+    recipe = r.recipe; rcSelId = null;
+    $('rcFade').value = recipe.fadeMs; $('rcFadeV').textContent = recipe.fadeMs + 'ms';
+    const over = audioBuffer ? recipe.regions.filter(x => x.start >= audioBuffer.duration).length : 0;
+    rcNote(`${from}から ${recipe.regions.length} 区間を読み込みました。${r.warnings.length ? '注意：' + r.warnings.join(' / ') : ''}${over ? ` 音の長さより後ろの区間が ${over} こあります（処理されません）。` : ''}`);
+    rcChanged(true); toast(`レシピを読み込みました（${recipe.regions.length}区間）`, 'ok');
+  }
+  $('rcJsonLoad').addEventListener('click', () => rcLoad($('rcJson').value, '入力'));
+  $('rcJsonShow').addEventListener('click', () => { $('rcJson').value = RC.toJSON(recipe); rcNote('今のレシピを表示しました（コピーして保存できます）'); });
+  $('rcSample').addEventListener('click', async () => {
+    try { const t = await (await fetch('samples/recipe-sample.json')).text(); rcLoad(t, 'サンプル'); $('rcJson').value = t; }
+    catch (_) { toast('サンプルを読み込めませんでした', 'err'); }
+  });
+  $('rcFileBtn').addEventListener('click', () => $('rcFile').click());
+  $('rcFile').addEventListener('change', async () => { const f = $('rcFile').files[0]; $('rcFile').value = ''; if (f) { const t = await f.text(); $('rcJson').value = t; rcLoad(t, `「${f.name}」`); } });
+  $('rcSave').addEventListener('click', () => downloadBlob(new Blob([RC.toJSON(recipe)], { type: 'application/json' }), `${sanitize(nameInput.value) || 'hibiki'}_レシピ.json`));
+  $('rcCard').addEventListener('toggle', () => { if ($('rcCard').open) { rcRenderList(); rcUpdateState(); requestAnimationFrame(drawRcTimeline); } });
+  $('rcFade').value = recipe.fadeMs; $('rcFadeV').textContent = recipe.fadeMs + 'ms';
+  rcRenderList(); rcUpdateState();
 
   // ---------- マイク選択（Bluetooth通話化を避けて内蔵マイク優先） ----------
   const micSelect = $('micSelect');
