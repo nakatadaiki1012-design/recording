@@ -804,6 +804,48 @@
 </div>
 
 <!-- 記録シート -->
+<div id="plSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="再生とエフェクト">
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-body pl-body">
+    <div class="sheet-head"><b>🎧 再生・エフェクト</b><button class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+    <div class="pl-name" id="plName"></div>
+    <div class="pl-sub" id="plSub"></div>
+    <canvas id="plWave" class="pl-wave" aria-label="波形（タップ・なぞって再生位置を動かす）"></canvas>
+    <input type="range" id="plSeek" class="pl-seek" min="0" max="1" step="0.01" value="0" aria-label="再生位置">
+    <div class="pl-time" id="plTime">--:--</div>
+    <div class="pl-ctrl">
+      <button id="plToStart" aria-label="最初へ">⏮</button>
+      <button data-pj="-10" aria-label="10秒もどる">−10</button>
+      <button data-pj="-3" aria-label="3秒もどる">−3</button>
+      <button id="plPlay" class="pl-play" aria-label="再生">▶</button>
+      <button data-pj="3" aria-label="3秒すすむ">+3</button>
+      <button data-pj="10" aria-label="10秒すすむ">+10</button>
+    </div>
+    <div class="pl-loop">
+      <button id="plA">A</button><button id="plB">B</button><button id="plLoop">🔁 くり返し</button><button id="plLoopClear">解除</button>
+    </div>
+    <div class="pl-note" id="plLoopNote"></div>
+    <div class="pl-ab-row">
+      <div class="seg seg2" id="plAB"><button data-ab="src">元の音</button><button data-ab="fx" class="on">エフェクトあり</button></div>
+      <div class="pl-meter" id="plMeterWrap" aria-label="音の大きさ"><i id="plMeter"></i><span><em>レベル</em><strong>音割れ</strong></span></div>
+    </div>
+    <div class="pl-presets" id="plPresets"><button data-pp="flat">フラット</button><button data-pp="ensemble">🎺 合奏すっきり</button><button data-pp="hall">🏛 ホール</button><button data-pp="clear">🗣 くっきり</button><button data-pp="bass">🔊 低音しっかり</button><button data-pp="slow">🐢 ゆっくり練習</button></div>
+    <div class="pl-sls">
+      <div class="pl-sl"><label for="pl_vol">🔈 音量</label><input type="range" id="pl_vol" min="-12" max="12" step="0.5"><b id="plv_vol"></b></div>
+      <div class="pl-sl"><label for="pl_low">低音</label><input type="range" id="pl_low" min="-12" max="12" step="0.5"><b id="plv_low"></b></div>
+      <div class="pl-sl"><label for="pl_mid">中音</label><input type="range" id="pl_mid" min="-12" max="12" step="0.5"><b id="plv_mid"></b></div>
+      <div class="pl-sl"><label for="pl_high">高音</label><input type="range" id="pl_high" min="-12" max="12" step="0.5"><b id="plv_high"></b></div>
+      <div class="pl-sl"><label for="pl_rev">⛪ 響き</label><input type="range" id="pl_rev" min="0" max="100" step="1"><b id="plv_rev"></b></div>
+      <div class="pl-sl"><label for="pl_rate">⏩ 速さ</label><input type="range" id="pl_rate" min="50" max="150" step="5"><b id="plv_rate"></b></div>
+    </div>
+    <p class="pl-note hidden" id="plRateNote">速さを変えると、音の高さも一緒に変わります（聴く練習用）。</p>
+    <p class="pl-note">エフェクトはその場で聴くだけです。元のファイルは変わりません。音割れしないよう、自動でおさえています。</p>
+    <button id="plReset" class="btn" style="width:100%;margin-top:8px">↺ エフェクトをもとに戻す</button>
+    <button id="plSave" class="btn primary" style="width:100%;margin-top:8px">💾 このエフェクトで別に保存</button>
+    <div class="look-row"><button id="plEdit" class="btn">✏️ 編集画面で開く</button><button id="plShare" class="btn">📤 共有・保存</button></div>
+  </div>
+</div>
+
 <div id="mySheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="わたしの記録">
   <div class="sheet-bg" data-close></div>
   <div class="sheet-body">

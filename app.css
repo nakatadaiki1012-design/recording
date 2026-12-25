@@ -1124,3 +1124,37 @@
 .rc-report th { color: var(--muted); font-weight: 800; font-size: .68rem; }
 .rc-report .ng { color: #e11d48; font-weight: 900; }
 .rc-report .warn { color: #c2410c; }
+
+/* ---- 🎧 保存したものの再生・エフェクト画面 ---- */
+.lib-item .meta { cursor: pointer; border-radius: 10px; }
+.lib-item .meta:active { background: var(--btn-press); }
+.lib-item .sub .go { margin-left: 8px; color: var(--accent); font-weight: 800; white-space: nowrap; }
+.pl-body { max-height: 92vh; overflow-y: auto; }
+.pl-name { font-weight: 900; font-size: 1rem; margin-top: 6px; overflow-wrap: anywhere; }
+.pl-sub { font-size: .74rem; color: var(--muted); margin-top: 2px; }
+.pl-wave { width: 100%; height: 96px; display: block; margin-top: 10px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border); touch-action: none; cursor: pointer; }
+.pl-seek { width: 100%; margin-top: 8px; accent-color: var(--accent); }
+.pl-time { text-align: center; font-variant-numeric: tabular-nums; font-weight: 800; font-size: .95rem; margin-top: 2px; }
+.pl-ctrl { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 8px; align-items: center; }
+.pl-ctrl button, .pl-loop button, .pl-presets button { font: inherit; font-weight: 800; font-size: .85rem; min-height: 46px; border-radius: 14px; border: 1px solid var(--btn-b); background: var(--btn); color: var(--text); cursor: pointer; }
+.pl-ctrl .pl-play { min-height: 58px; font-size: 1.4rem; background: var(--accent); color: #fff; border-color: transparent; grid-column: span 1; }
+.pl-loop { display: grid; grid-template-columns: 1fr 1fr 2fr 1fr; gap: 6px; margin-top: 10px; }
+.pl-loop button.on, .pl-presets button.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--btn)); }
+.pl-loop button:disabled { opacity: .45; }
+.pl-note { font-size: .72rem; color: var(--muted); margin: 6px 2px 0; }
+.pl-ab-row { display: grid; grid-template-columns: 1fr 64px; gap: 8px; margin-top: 12px; align-items: stretch; }
+.pl-ab-row .seg { margin-top: 0; }
+.pl-meter { position: relative; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; display: grid; place-items: end center; }
+.pl-meter i { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--lv, 0) * 100%); background: linear-gradient(0deg, #2f9e6e, #e0b21e 80%, #e11d48); transition: height .05s; }
+.pl-meter span { position: relative; font-size: .6rem; font-weight: 900; padding-bottom: 4px; }
+.pl-meter em { font-style: normal; color: var(--muted); }
+.pl-meter strong { display: none; color: #e11d48; }
+.pl-meter.clip { border-color: #e11d48; }
+.pl-meter.clip em { display: none; }
+.pl-meter.clip strong { display: inline; }
+.pl-presets { display: flex; gap: 6px; overflow-x: auto; margin-top: 12px; padding-bottom: 4px; scrollbar-width: none; }
+.pl-presets button { flex: 0 0 auto; min-height: 40px; padding: 0 12px; font-size: .78rem; }
+.pl-sls { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.pl-sl { display: grid; grid-template-columns: 4.6em 1fr 4.2em; gap: 8px; align-items: center; font-size: .82rem; font-weight: 800; }
+.pl-sl input { width: 100%; accent-color: var(--accent); min-height: 34px; }
+.pl-sl b { text-align: right; font-variant-numeric: tabular-nums; font-size: .78rem; }

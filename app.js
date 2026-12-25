@@ -1746,7 +1746,10 @@
       const d = new Date(it.at);
       const size = (it.blob.size / 1024 / 1024).toFixed(1);
       row.innerHTML = `<div class="meta"><div class="nm">${it.id === lastSavedId ? '<span class="newb">NEW</span>' : ''}${it.sticker ? `<span class="stk">${escHtml(it.sticker)}</span>` : ''}${escHtml(it.name)}</div>` +
-        `<div class="sub">${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ・ ${size}MB</div></div>`;
+        `<div class="sub">${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ・ ${size}MB<span class="go">タップで再生・エフェクト ›</span></div></div>`;
+      const meta = row.querySelector('.meta'); meta.setAttribute('role', 'button'); meta.tabIndex = 0; meta.setAttribute('aria-label', `${it.name} を再生・エフェクト画面で開く`);
+      meta.addEventListener('click', () => openPlayer(it));
+      meta.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPlayer(it); } });
       const play = document.createElement('button'); play.textContent = '▶'; play.title = '再生';
       const shareOrDl = document.createElement('button');
       shareOrDl.textContent = canShareFiles ? '📤' : '⬇️';
@@ -1776,6 +1779,199 @@
       libList.appendChild(row);
     }
   }
+
+  // ---------- 🎧 保存したものの再生・エフェクト画面（名前をタップで開く） ----------
+  // 保存したファイルは書き換えない。エフェクトはその場で聴くだけ（「このエフェクトで保存」で別のファイルとして保存）
+  const PL_DEF = { vol: 0, low: 0, mid: 0, high: 0, rev: 0, rate: 100 };
+  function plLoadFx() {
+    const fx = Object.assign({}, PL_DEF);
+    try { const o = JSON.parse(loadPref('plfx', '{}')); for (const k of Object.keys(PL_DEF)) if (typeof o[k] === 'number' && isFinite(o[k])) fx[k] = o[k]; } catch (_) {}
+    fx.rate = Math.max(50, Math.min(150, fx.rate)); for (const k of ['vol', 'low', 'mid', 'high']) fx[k] = Math.max(-12, Math.min(12, fx[k])); fx.rev = Math.max(0, Math.min(100, fx.rev));
+    return fx;
+  }
+  const PL_PRESETS = {
+    flat: { name: 'フラット', v: {} },
+    ensemble: { name: '🎺 合奏すっきり', v: { mid: -2.5, high: 2, rev: 20 } },
+    hall: { name: '🏛 ホール', v: { low: 1, high: 1, rev: 45 } },
+    clear: { name: '🗣 くっきり', v: { low: -3, mid: 1.5, high: 3 } },
+    bass: { name: '🔊 低音しっかり', v: { low: 5, high: 1 } },
+    slow: { name: '🐢 ゆっくり練習', v: { rate: 80 } }
+  };
+  const pl = { it: null, buf: null, node: null, at: 0, off: 0, raf: 0, g: null, fx: plLoadFx(), bypass: false, loopA: null, loopB: null, loop: false, clipAt: 0 };
+  const plSheet = $('plSheet');
+  const plPos = () => (pl.node ? pl.off + (getCtx().currentTime - pl.at) * (pl.fx.rate / 100) : pl.off);
+  const dbG = (db) => Math.pow(10, db / 20);
+  // エフェクトの部品（聴く用・保存用で同じものを作る）
+  let plIR = null;
+  function plChain(ctx, input, out, fx, bypassable) {
+    const vol = ctx.createGain(), low = ctx.createBiquadFilter(), mid = ctx.createBiquadFilter(), high = ctx.createBiquadFilter();
+    low.type = 'lowshelf'; low.frequency.value = 200; mid.type = 'peaking'; mid.frequency.value = 1000; mid.Q.value = 0.8; high.type = 'highshelf'; high.frequency.value = 4000;
+    const dry = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver(), lim = ctx.createDynamicsCompressor();
+    if (!plIR || plIR.sampleRate !== ctx.sampleRate) plIR = makeIR(ctx, 2.2, 2.6);
+    conv.buffer = plIR;
+    lim.threshold.value = -1.5; lim.ratio.value = 20; lim.knee.value = 0; lim.attack.value = 0.002; lim.release.value = 0.15; // 音割れ防止
+    input.connect(vol); vol.connect(low); low.connect(mid); mid.connect(high);
+    high.connect(dry); high.connect(conv); conv.connect(wet); dry.connect(lim); wet.connect(lim);
+    const fxOut = ctx.createGain(); lim.connect(fxOut); fxOut.connect(out);
+    let by = null;
+    if (bypassable) { by = ctx.createGain(); by.gain.value = 0; input.connect(by); by.connect(out); }
+    const g = { vol, low, mid, high, dry, wet, fxOut, by };
+    plSet(g, fx, ctx, true);
+    return g;
+  }
+  function plSet(g, fx, ctx, now) {
+    const t = ctx.currentTime, set = (p, v) => { if (now) p.value = v; else p.setTargetAtTime(v, t, 0.02); };
+    const k = fx.rev / 100;
+    set(g.vol.gain, dbG(fx.vol)); set(g.low.gain, fx.low); set(g.mid.gain, fx.mid); set(g.high.gain, fx.high);
+    set(g.dry.gain, 1 - 0.35 * k); set(g.wet.gain, 0.55 * k);
+  }
+  function plSetBypass(on) {
+    pl.bypass = on;
+    if (pl.g && pl.g.by) { const t = getCtx().currentTime; pl.g.fxOut.gain.setTargetAtTime(on ? 0 : 1, t, 0.015); pl.g.by.gain.setTargetAtTime(on ? 1 : 0, t, 0.015); }
+    document.querySelectorAll('#plAB button').forEach(b => b.classList.toggle('on', (b.dataset.ab === 'src') === on));
+  }
+  async function openPlayer(it) {
+    if (libPlayEl) { libPlayEl.pause(); libPlayEl = null; libList.querySelectorAll('button.playing').forEach(b => b.classList.remove('playing')); }
+    stopPreview(); plStop();
+    pl.it = it; pl.buf = null; pl.off = 0; pl.loopA = pl.loopB = null; pl.loop = false;
+    $('plName').textContent = it.name;
+    const d = new Date(it.at);
+    $('plSub').textContent = `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ・ ${(it.blob.size / 1024 / 1024).toFixed(1)}MB ・ 読み込み中…`;
+    openSheet(plSheet); plUI(); plDraw();
+    try {
+      const arr = await it.blob.arrayBuffer();
+      pl.buf = await new Promise((res, rej) => { const p = getCtx().decodeAudioData(arr, res, rej); if (p && p.then) p.then(res, rej); });
+    } catch (e) { $('plSub').textContent = 'この音声は開けませんでした'; return; }
+    if (pl.it !== it) return;
+    $('plSub').textContent = `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ・ ${(it.blob.size / 1024 / 1024).toFixed(1)}MB ・ ${pl.buf.numberOfChannels > 1 ? 'ステレオ' : 'モノラル'}`;
+    plUI(); plDraw();
+  }
+  function plStart(pos) {
+    if (!pl.buf) return;
+    const ctx = getCtx(); if (ctx.state === 'suspended') ctx.resume();
+    plStop();
+    const dur = pl.buf.duration;
+    pos = Math.max(0, Math.min(dur - 0.02, pos));
+    const src = ctx.createBufferSource(); src.buffer = pl.buf; src.playbackRate.value = pl.fx.rate / 100;
+    if (pl.loop && pl.loopA !== null && pl.loopB !== null) { src.loop = true; src.loopStart = pl.loopA; src.loopEnd = pl.loopB; if (pos < pl.loopA || pos >= pl.loopB) pos = pl.loopA; }
+    const an = ctx.createAnalyser(); an.fftSize = 1024;
+    pl.g = plChain(ctx, src, an, pl.fx, true); an.connect(ctx.destination); pl.an = an;
+    src.start(0, pos);
+    src.onended = () => { if (pl.node === src) { pl.node = null; pl.off = 0; plUI(); plDraw(); } };
+    pl.node = src; pl.at = ctx.currentTime; pl.off = pos;
+    plSetBypass(pl.bypass);
+    const tick = () => { if (!pl.node) return; plMeter(); plDraw(); plTime(); pl.raf = requestAnimationFrame(tick); };
+    tick(); plUI();
+  }
+  function plStop() {
+    if (pl.node) { const p = plPos(); try { pl.node.onended = null; pl.node.stop(); } catch (_) {} pl.node = null; pl.off = plLoopWrap(p); }
+    cancelAnimationFrame(pl.raf); pl.g = null;
+    const m = $('plMeter'); if (m) m.style.setProperty('--lv', '0');
+  }
+  function plLoopWrap(p) { if (pl.loop && pl.loopA !== null && pl.loopB !== null && p >= pl.loopB) return pl.loopA + (p - pl.loopA) % (pl.loopB - pl.loopA); return p; }
+  function plSeek(t) { if (!pl.buf) return; t = Math.max(0, Math.min(pl.buf.duration, t)); if (pl.node) plStart(t); else { pl.off = t; plTime(); plDraw(); } }
+  function plTime() {
+    if (!pl.buf) { $('plTime').textContent = '--:--'; return; }
+    const p = Math.min(pl.buf.duration, plLoopWrap(plPos()));
+    $('plTime').textContent = `${fmtTime(p)} / ${fmtTime(pl.buf.duration)}`;
+    const s = $('plSeek'); if (document.activeElement !== s) { s.max = pl.buf.duration; s.value = p; }
+  }
+  const plBuf = new Float32Array(1024);
+  function plMeter() {
+    if (!pl.an) return;
+    pl.an.getFloatTimeDomainData(plBuf); let pk = 0; for (const v of plBuf) pk = Math.max(pk, Math.abs(v));
+    $('plMeter').style.setProperty('--lv', Math.min(1, pk).toFixed(3));
+    if (pk > 0.99) pl.clipAt = performance.now();
+    $('plMeterWrap').classList.toggle('clip', performance.now() - pl.clipAt < 800);
+  }
+  function plDraw() {
+    const cv = $('plWave'); const { w, h, dpr } = fitCanvas(cv); if (w < 10) return;
+    const g = cv.getContext('2d'); g.clearRect(0, 0, w, h);
+    if (!pl.buf) { g.fillStyle = cssVar('--muted'); g.font = `${12 * dpr}px sans-serif`; g.fillText('読み込み中…', 12 * dpr, h / 2); return; }
+    const dur = pl.buf.duration, pc = peakCacheOf(pl.buf), per = pc.mn.length / w, pos = plLoopWrap(plPos()) / dur * w;
+    if (pl.loopA !== null) { const a = pl.loopA / dur * w, b = (pl.loopB ?? dur) / dur * w; g.fillStyle = cssVar('--accent') + (pl.loop ? '33' : '18'); g.fillRect(a, 0, b - a, h); }
+    for (let x = 0; x < w; x++) {
+      let mn = 0, mx = 0; for (let i = Math.floor(x * per); i < Math.min(pc.mn.length, Math.floor((x + 1) * per) + 1); i++) { if (pc.mn[i] < mn) mn = pc.mn[i]; if (pc.mx[i] > mx) mx = pc.mx[i]; }
+      const sc = h / 2 / (pc.peak || 1);
+      g.fillStyle = x < pos ? cssVar('--accent') : cssVar('--wave');
+      g.fillRect(x, h / 2 - mx * sc, 1, Math.max(1, (mx - mn) * sc));
+    }
+    g.fillStyle = '#e11d48'; g.fillRect(pos - dpr, 0, 2 * dpr, h);
+    g.fillStyle = cssVar('--text'); g.font = `bold ${10 * dpr}px sans-serif`;
+    if (pl.loopA !== null) g.fillText('A', pl.loopA / dur * w + 3 * dpr, 12 * dpr);
+    if (pl.loopB !== null) g.fillText('B', pl.loopB / dur * w - 10 * dpr, 12 * dpr);
+  }
+  function plUI() {
+    $('plPlay').textContent = pl.node ? '⏸' : '▶';
+    $('plPlay').setAttribute('aria-label', pl.node ? '一時停止' : '再生');
+    for (const k of Object.keys(PL_DEF)) { const r = $('pl_' + k); r.value = pl.fx[k]; $('plv_' + k).textContent = k === 'rate' ? pl.fx[k] + '%' : k === 'rev' ? pl.fx[k] + '%' : (pl.fx[k] > 0 ? '+' : '') + pl.fx[k] + 'dB'; }
+    $('plRateNote').classList.toggle('hidden', pl.fx.rate === 100);
+    const changed = Object.keys(PL_DEF).some(k => pl.fx[k] !== PL_DEF[k]);
+    $('plSave').disabled = !changed || !pl.buf;
+    $('plA').classList.toggle('on', pl.loopA !== null); $('plB').classList.toggle('on', pl.loopB !== null);
+    $('plLoop').classList.toggle('on', pl.loop); $('plLoop').disabled = pl.loopA === null || pl.loopB === null;
+    $('plLoopNote').textContent = pl.loopA === null ? '「A」「B」で区間を決めると、そこだけくり返せます' : `A ${fmtTime(pl.loopA)}${pl.loopB !== null ? ` 〜 B ${fmtTime(pl.loopB)}` : ' 〜（Bを押してね）'}`;
+    document.querySelectorAll('#plPresets button').forEach(b => { const v = Object.assign({}, PL_DEF, PL_PRESETS[b.dataset.pp].v); b.classList.toggle('on', Object.keys(PL_DEF).every(k => v[k] === pl.fx[k])); });
+    plTime();
+  }
+  function plApply(rebuildRate) {
+    savePref('plfx', JSON.stringify(pl.fx));
+    if (pl.node) {
+      if (rebuildRate) { const p = plPos(); pl.off = plLoopWrap(p); pl.at = getCtx().currentTime; pl.node.playbackRate.setValueAtTime(pl.fx.rate / 100, getCtx().currentTime); }
+      if (pl.g) plSet(pl.g, pl.fx, getCtx(), false);
+    }
+    plUI();
+  }
+  // 操作
+  $('plPlay').addEventListener('click', () => { if (!pl.buf) return; if (pl.node) plStop(); else plStart(pl.off >= pl.buf.duration - 0.05 ? 0 : pl.off); plUI(); plDraw(); vibrate(8); });
+  plSheet.querySelectorAll('[data-pj]').forEach(b => b.addEventListener('click', () => plSeek(plLoopWrap(plPos()) + +b.dataset.pj)));
+  $('plToStart').addEventListener('click', () => plSeek(pl.loop && pl.loopA !== null ? pl.loopA : 0));
+  $('plSeek').addEventListener('input', (e) => { pl.off = +e.target.value; plDraw(); $('plTime').textContent = `${fmtTime(pl.off)} / ${fmtTime(pl.buf ? pl.buf.duration : 0)}`; });
+  $('plSeek').addEventListener('change', (e) => plSeek(+e.target.value));
+  let plDrag = false;
+  const plAt = (e) => { const r = $('plWave').getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (pl.buf ? pl.buf.duration : 0); };
+  $('plWave').addEventListener('pointerdown', (e) => { if (!pl.buf) return; plDrag = true; $('plWave').setPointerCapture(e.pointerId); pl.off = plAt(e); if (pl.node) plStop(); plDraw(); plTime(); });
+  $('plWave').addEventListener('pointermove', (e) => { if (!plDrag) return; pl.off = plAt(e); plDraw(); plTime(); });
+  const plUp = (e) => { if (!plDrag) return; plDrag = false; pl.off = plAt(e); plStart(pl.off); };
+  $('plWave').addEventListener('pointerup', plUp); $('plWave').addEventListener('pointercancel', () => { plDrag = false; });
+  $('plA').addEventListener('click', () => { if (!pl.buf) return; const p = plLoopWrap(plPos()); if (pl.loopA !== null && pl.loopB === null && Math.abs(p - pl.loopA) < 0.05) { pl.loopA = null; } else { pl.loopA = p; if (pl.loopB !== null && pl.loopB <= p + 0.2) pl.loopB = null; } pl.loop = false; if (pl.node) plStart(plPos()); plUI(); plDraw(); });
+  $('plB').addEventListener('click', () => { if (!pl.buf) return; const p = plLoopWrap(plPos()); if (pl.loopA === null || p <= pl.loopA + 0.2) { toast('Bは、Aより後ろで押してね', 'err'); return; } pl.loopB = p; pl.loop = true; plStart(pl.loopA); plUI(); plDraw(); });
+  $('plLoop').addEventListener('click', () => { pl.loop = !pl.loop; if (pl.node) plStart(plLoopWrap(plPos())); plUI(); plDraw(); });
+  $('plLoopClear').addEventListener('click', () => { const p = plLoopWrap(plPos()); pl.loopA = pl.loopB = null; pl.loop = false; if (pl.node) plStart(p); plUI(); plDraw(); });
+  for (const k of Object.keys(PL_DEF)) $('pl_' + k).addEventListener('input', (e) => { pl.fx[k] = +e.target.value; plApply(k === 'rate'); });
+  $('plPresets').addEventListener('click', (e) => { const b = e.target.closest('[data-pp]'); if (!b) return; const old = pl.fx.rate; pl.fx = Object.assign({}, PL_DEF, PL_PRESETS[b.dataset.pp].v); plApply(old !== pl.fx.rate); vibrate(8); });
+  $('plReset').addEventListener('click', () => { const old = pl.fx.rate; pl.fx = Object.assign({}, PL_DEF); plApply(old !== 100); });
+  document.querySelectorAll('#plAB button').forEach(b => b.addEventListener('click', () => { plSetBypass(b.dataset.ab === 'src'); vibrate(8); }));
+  // このエフェクトで別のファイルとして保存（元のファイルはそのまま）
+  $('plSave').addEventListener('click', async () => {
+    if (!pl.buf) return;
+    plStop(); plUI();
+    const b = pl.buf, rate = pl.fx.rate / 100, tail = pl.fx.rev > 0 ? 2.3 : 0, len = Math.ceil((b.duration / rate + tail) * b.sampleRate);
+    busy('🎧 エフェクトをかけています…', 0);
+    let out;
+    try {
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext, off = new OAC(b.numberOfChannels, len, b.sampleRate);
+      const src = off.createBufferSource(); src.buffer = b; src.playbackRate.value = rate;
+      plChain(off, src, off.destination, pl.fx, false); src.start(0);
+      out = await off.startRendering();
+    } catch (e) { busy(false); toast('エフェクトをかけられませんでした', 'err'); return; }
+    busy(false);
+    // 響きの余韻のあとの無音を切る
+    let end = out.length; const chs = Array.from({ length: out.numberOfChannels }, (_, k) => out.getChannelData(k)), minEnd = Math.floor(b.duration / rate * out.sampleRate);
+    while (end > minEnd && chs.every(c => Math.abs(c[end - 1]) < 1e-4)) end--;
+    const blob = await encodeAudioAsync(out, 0, end / out.sampleRate, '💾 保存の準備中…');
+    const name = await uniqueName(pl.it.name.replace(/\.[a-z0-9]+$/i, '') + '_調整');
+    lastSavedId = await libAdd(name, blob); renderLibrary();
+    toast(`「${name}」として保存しました（元のファイルはそのまま）`, 'ok');
+  });
+  $('plEdit').addEventListener('click', () => { const it = pl.it; plStop(); plUI(); closeSheet(plSheet); if (it) { openInEditor(it); showTab('edit'); } });
+  $('plShare').addEventListener('click', async () => {
+    const it = pl.it; if (!it) return;
+    if (canShareFiles) { try { await navigator.share({ files: [new File([it.blob], it.name, { type: it.blob.type || 'audio/mpeg' })], title: it.name }); } catch (e) { if (e && e.name !== 'AbortError') downloadBlob(it.blob, it.name); } }
+    else downloadBlob(it.blob, it.name);
+  });
+  plSheet.querySelectorAll('[data-close]').forEach(x => x.addEventListener('click', () => { plStop(); pl.an = null; plUI(); closeSheet(plSheet); }));
+  window.addEventListener('resize', () => { if (!plSheet.classList.contains('hidden')) plDraw(); });
 
   function escHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 

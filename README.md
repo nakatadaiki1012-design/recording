@@ -55,6 +55,7 @@
 - **🔁 ループ重ね録り（ルーパー）**：土台ループを作り、その上に演奏を何度も重ねて多重録音
 - **🎭 ひとりアンサンブル**：メロディに3度/5度/8度のハモリを自動生成して重ねる
 - **🗺 合奏まるごと通知表**：音程・テンポ・音量を成績表の画像にまとめて書き出し/共有
+- **🎧 保存タブの再生・エフェクト画面**：保存したものの名前をタップすると開く。波形タップ・±3秒/±10秒で再生場所を動かし、A-B くり返し。音量・低音・中音・高音・響き・速さをその場で調整（プリセットあり、元の音とすぐ切り替え、音割れ防止つき）。「このエフェクトで別に保存」で元のファイルを残したまま保存
 - **🧭 区間レシピ（整音オートメーション）**：時刻（mm:ss）の区間ごとに音量・EQ（＋リミッター）・音程・テンポを決めて、元を壊さずに「加工後」を作り、元（Bypass）⇄加工後をいつでも聴きくらべ。境目はクロスフェード、ピーク・クリッピングのレポート付き。JSON で読み書きできる（くわしくは `docs/recipe.md`）
 
 ## 長時間録音でも止まらない・消えない工夫
@@ -80,7 +81,7 @@
 | `lib/zip.js` | バックアップ用の ZIP |
 | `mp3-worker.js` / `vendor/lame.min.js` | MP3 変換（裏側で動く） |
 | `sw.js` / `manifest.json` | オフラインで使うため |
-| `tests/` | 動作確認テスト（`node tests/smoke.cjs` / `node tests/long.cjs` / `node tests/open.cjs` / `node tests/bend.cjs` / `node tests/recipe.cjs`、playwright が必要） |
+| `tests/` | 動作確認テスト（`node tests/smoke.cjs` / `node tests/long.cjs` / `node tests/open.cjs` / `node tests/bend.cjs` / `node tests/recipe.cjs` / `node tests/player.cjs`、playwright が必要） |
 
 https のページ（上の公開ページ）から開いてください。ダブルクリックで開けますが、スマホでマイクを使うには https のページ（上の公開ページ）から開いてください。
 
