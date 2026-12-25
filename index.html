@@ -151,12 +151,12 @@
     <div class="zoom-row">
       <button id="zoomOut" class="zb" aria-label="縮小">－</button>
       <button id="panL" class="zb" aria-label="左へ">◀</button>
-      <span id="zoomLbl" class="zoom-lbl">全体</span>
+      <button id="zoomLbl" class="zoom-lbl" aria-label="全体表示に戻す">全体</button>
       <button id="panR" class="zb" aria-label="右へ">▶</button>
       <button id="zoomIn" class="zb" aria-label="拡大">＋</button>
     </div>
 
-    <p class="trim-guide">波形をタップすると<b class="cur-chip">▼ 再生位置</b>が動きます。使う部分は下の <span class="chip-s">始</span> と <span class="chip-e">終</span> で囲みます</p>
+    <p class="trim-guide">波形タップで<b class="cur-chip">▼ 再生位置</b>・2本指で拡大。<span class="chip-s">始</span> <span class="chip-e">終</span> で囲む</p>
     <div id="range" class="range">
       <div class="track"></div>
       <div id="fill" class="fill" style="left:0;width:100%"></div>
@@ -167,23 +167,30 @@
     <div class="fine">
       <div class="col">
         <span class="label">始まり</span>
-        <span id="tStart" class="val">0:00.00</span>
+        <button id="tStart" class="val val-edit" aria-label="始まりの時刻（タップで数字を入力）">0:00.00</button>
         <div class="nudge">
-          <button data-nudge="start" data-d="-0.1">◀ 0.1</button>
-          <button data-nudge="start" data-d="0.1">0.1 ▶</button>
+          <button data-nudge="start" data-dir="-1" aria-label="始まりを前へ">◀</button>
+          <button data-nudge="start" data-dir="1" aria-label="始まりを後ろへ">▶</button>
+          <button class="zm" data-zoomto="start" aria-label="始まりを拡大">🔍</button>
         </div>
       </div>
       <div class="col mid">
         <span class="label">長さ</span>
-        <span id="tLen" class="val">0:00.00</span>
+        <button id="tLen" class="val val-edit" aria-label="長さ（タップで数字を入力）">0:00.00</button>
       </div>
       <div class="col right">
         <span class="label">終わり</span>
-        <span id="tEnd" class="val">0:00.00</span>
+        <button id="tEnd" class="val val-edit" aria-label="終わりの時刻（タップで数字を入力）">0:00.00</button>
         <div class="nudge">
-          <button data-nudge="end" data-d="-0.1">◀ 0.1</button>
-          <button data-nudge="end" data-d="0.1">0.1 ▶</button>
+          <button class="zm" data-zoomto="end" aria-label="終わりを拡大">🔍</button>
+          <button data-nudge="end" data-dir="-1" aria-label="終わりを前へ">◀</button>
+          <button data-nudge="end" data-dir="1" aria-label="終わりを後ろへ">▶</button>
         </div>
+      </div>
+    </div>
+    <div class="step-row"><span>◀ ▶ のきざみ</span>
+      <div class="step-seg" id="stepSeg" role="group" aria-label="◀▶ で動かす細かさ">
+        <button data-step="1">1秒</button><button data-step="0.1" class="on">0.1秒</button><button data-step="0.01">0.01秒</button>
       </div>
     </div>
     <div class="btn-grid">

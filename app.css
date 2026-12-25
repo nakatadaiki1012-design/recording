@@ -1211,3 +1211,22 @@ body.has-dock { padding-bottom: calc(172px + env(safe-area-inset-bottom)); }
 #fxCard .fx-try { margin-top: 8px; }
 #fxCard #fxUndo { display: none; } /* 「戻す」は下のバーにあるので、ここには出さない */
 #fxCard .btn-grid { gap: 8px; }
+
+/* ---- 範囲を細かく選ぶ ---- */
+.fine .val-edit { font: inherit; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); background: var(--panel-2); border: 1px dashed var(--btn-b); border-radius: 10px; min-height: 36px; padding: 0 8px; cursor: text; min-width: 84px; }
+.fine .val-in { font: inherit; font-size: 16px; font-weight: 700; width: 84px; border: 0; outline: 0; background: transparent; color: var(--accent); text-align: center; padding: 0; }
+.fine .nudge button { min-width: 40px; height: 40px; font-size: .9rem; }
+.fine .nudge .zm { min-width: 36px; padding: 0; }
+.step-seg { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.step-seg button { font: inherit; font-size: .7rem; font-weight: 800; min-height: 40px; padding: 0 7px; border: 0; background: var(--panel-2); color: var(--muted); cursor: pointer; }
+.step-seg button.on { background: var(--accent); color: #fff; }
+button.zoom-lbl { font-family: inherit; background: none; border: 0; cursor: pointer; min-height: 36px; text-decoration: underline dotted; }
+
+.fine { grid-template-columns: 1fr auto 1fr; gap: 6px; }
+.fine .col { min-width: 0; }
+.fine .val-edit { min-width: 0; width: 100%; max-width: 104px; padding: 0 4px; }
+.fine .col.mid .val-edit { width: 86px; }
+.fine .nudge { gap: 4px; }
+.fine .nudge button { min-width: 0; width: 36px; height: 40px; padding: 0; }
+.step-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: .74rem; color: var(--muted); font-weight: 700; }
+.step-seg button { min-height: 36px; padding: 0 12px; font-size: .74rem; }

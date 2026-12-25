@@ -845,8 +845,30 @@
   (function waveDrag() {
     let mode = null, wasPlaying = false;
     const hitPx = 18;
+    // 2本指でつまむと拡大・縮小（指の間を中心に）
+    const pts = new Map(); let pinch = null;
+    const pinchInfo = () => { const [a, b] = [...pts.values()], r = waveCanvas.getBoundingClientRect(); return { dist: Math.max(12, Math.abs(a - b)), mid: ((a + b) / 2 - r.left) / r.width, w: r.width }; };
     waveCanvas.addEventListener('pointerdown', (ev) => {
       if (!audioBuffer) return;
+      pts.set(ev.pointerId, ev.clientX);
+      if (pts.size === 2) {
+        if (mode && mode !== 'cursor') { hStart.classList.remove('active'); hEnd.classList.remove('active'); }
+        mode = null; ensureView();
+        const i = pinchInfo(); pinch = { dist: i.dist, len: viewB - viewA, t: viewA + i.mid * (viewB - viewA) };
+        ev.preventDefault(); return;
+      }
+    }, true);
+    waveCanvas.addEventListener('pointermove', (ev) => {
+      if (!pts.has(ev.pointerId)) return;
+      pts.set(ev.pointerId, ev.clientX);
+      if (!pinch || pts.size < 2) return;
+      const i = pinchInfo(), d = audioBuffer.duration, len = Math.min(d, Math.max(Math.min(0.5, d), pinch.len * pinch.dist / i.dist));
+      setView(pinch.t - i.mid * len, pinch.t - i.mid * len + len);
+    }, true);
+    const pinchEnd = (ev) => { pts.delete(ev.pointerId); if (pts.size < 2) pinch = null; };
+    waveCanvas.addEventListener('pointerup', pinchEnd, true); waveCanvas.addEventListener('pointercancel', pinchEnd, true);
+    waveCanvas.addEventListener('pointerdown', (ev) => {
+      if (!audioBuffer || pinch) return;
       ev.preventDefault();
       const r = waveCanvas.getBoundingClientRect(), x = ev.clientX - r.left;
       const sxp = vx(selStart) * r.width, exp = vx(selEnd) * r.width;
@@ -859,10 +881,10 @@
         (mode === 'start' ? hStart : hEnd).classList.add('active');
         moveHandle(mode, t);
       } else { mode = 'cursor'; setCursor(t); }
-      waveCanvas.setPointerCapture(ev.pointerId);
+      try { waveCanvas.setPointerCapture(ev.pointerId); } catch (_) {}
     });
     waveCanvas.addEventListener('pointermove', (ev) => {
-      if (!mode) return;
+      if (!mode || pinch) return;
       const t = timeAt(rangeEl, ev);
       if (mode === 'cursor') setCursor(t); else moveHandle(mode, t);
     });
@@ -888,14 +910,64 @@
     moveHandle(which, (which === 'start' ? selStart : selEnd) + d);
   }));
 
-  // ±0.1秒の微調整ボタン
-  document.querySelectorAll('[data-nudge]').forEach(b => b.addEventListener('click', () => {
+  // ◀ ▶ の微調整：きざみ（1秒／0.1秒／0.01秒）を選べる。押しっぱなしで連続して動く
+  let nudgeStep = [1, 0.1, 0.01].includes(parseFloat(loadPref('nudge', '0.1'))) ? parseFloat(loadPref('nudge', '0.1')) : 0.1;
+  function stepUI() { document.querySelectorAll('#stepSeg button').forEach(b => b.classList.toggle('on', parseFloat(b.dataset.step) === nudgeStep)); }
+  document.querySelectorAll('#stepSeg button').forEach(b => b.addEventListener('click', () => { nudgeStep = parseFloat(b.dataset.step); savePref('nudge', String(nudgeStep)); stepUI(); vibrate(6); }));
+  stepUI();
+  function nudge(which, dir) {
     if (!audioBuffer) return;
-    stopPreview();
-    clearActiveSeg();
-    const which = b.dataset.nudge, d = parseFloat(b.dataset.d);
-    moveHandle(which, (which === 'start' ? selStart : selEnd) + d);
+    stopPreview(); clearActiveSeg();
+    const cur = which === 'start' ? selStart : selEnd;
+    moveHandle(which, Math.round((cur + dir * nudgeStep) * 100) / 100); // 0.01秒の目もりに合わせる
+    keepInView(which);
+  }
+  // 動かしたつまみが表示の外に出たら、表示を追いかける
+  function keepInView(which) {
+    const t = which === 'start' ? selStart : selEnd, l = viewB - viewA;
+    if (l < audioBuffer.duration - 1e-3 && (t < viewA + l * 0.05 || t > viewB - l * 0.05)) setView(t - l / 2, t + l / 2);
+  }
+  document.querySelectorAll('[data-nudge]').forEach(b => {
+    let hold = null, rep = null, held = false;
+    const stop = () => { clearTimeout(hold); clearInterval(rep); hold = rep = null; };
+    b.addEventListener('pointerdown', () => { held = false; stop(); hold = setTimeout(() => { held = true; rep = setInterval(() => nudge(b.dataset.nudge, +b.dataset.dir), 70); }, 400); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, stop));
+    b.addEventListener('click', () => { if (held) { held = false; return; } nudge(b.dataset.nudge, +b.dataset.dir); });
+  });
+  // 🔍：そのつまみのまわり（前後2秒）を1回で拡大。もう一度押すと全体に戻る
+  document.querySelectorAll('[data-zoomto]').forEach(b => b.addEventListener('click', () => {
+    if (!audioBuffer) return;
+    const t = b.dataset.zoomto === 'start' ? selStart : selEnd, d = audioBuffer.duration, len = Math.min(d, 4);
+    ensureView();
+    const already = Math.abs((viewB - viewA) - len) < 0.01 && t >= viewA && t <= viewB && d > len + 0.01;
+    if (already && Math.abs((viewA + viewB) / 2 - Math.max(len / 2, Math.min(d - len / 2, t))) < 0.05) resetView(); else setView(t - len / 2, t + len / 2);
+    vibrate(6);
   }));
+  $('zoomLbl').addEventListener('click', () => resetView());
+  // 時刻の数字をタップすると、直接入力できる（例：1:23.45 や 83.45）
+  function editTime(btn, get, apply) {
+    btn.addEventListener('click', () => {
+      if (!audioBuffer || btn.querySelector('input')) return;
+      stopPreview();
+      const inp = document.createElement('input'); inp.type = 'text'; inp.inputMode = 'decimal'; inp.className = 'val-in'; inp.value = fmtTime(get()); inp.setAttribute('aria-label', btn.getAttribute('aria-label'));
+      const old = btn.textContent; btn.textContent = ''; btn.appendChild(inp); inp.focus(); inp.select();
+      let done = false;
+      const finish = (ok) => {
+        if (done) return; done = true;
+        const v = window.HibikiRecipe.parseTC(inp.value.replace(/[：﹕]/g, ':').replace(/[．。]/g, '.').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
+        btn.textContent = old;
+        if (!ok) return;
+        if (!isFinite(v)) { toast('「1:23.45」や「83.45」の形で入れてね', 'err'); return; }
+        clearActiveSeg(); apply(Math.min(v, audioBuffer.duration));
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') finish(false); e.stopPropagation(); });
+      inp.addEventListener('blur', () => finish(true));
+      inp.addEventListener('click', (e) => e.stopPropagation());
+    });
+  }
+  editTime(tStart, () => selStart, (v) => { moveHandle('start', v); keepInView('start'); });
+  editTime(tEnd, () => selEnd, (v) => { moveHandle('end', v); keepInView('end'); });
+  editTime(tLen, () => selEnd - selStart, (v) => { moveHandle('end', selStart + Math.max(MIN_LEN, v)); keepInView('end'); });
 
   resetBtn.addEventListener('click', () => {
     if (!audioBuffer) return;

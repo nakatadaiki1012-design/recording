@@ -45,6 +45,32 @@ const band = (d, f) => { let re = 0, im = 0; const n = Math.min(d.length, SR * 4
     const vis = (s) => p.evaluate(x => { const e = document.querySelector(x), r = e.getBoundingClientRect(); return e.offsetParent !== null && r.top >= 0 && r.bottom <= innerHeight; }, s);
     ok(await vis('#dkSave') && await vis('#dkPlay'), 'スクロールしなくても「再生」「保存」が画面にある');
     ok(await p.evaluate(() => document.getElementById('dkUndo').disabled), 'まだ何もしていないときは「戻す」は押せない');
+    // 範囲を細かく選ぶ
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await C('#stepSeg [data-step="0.01"]'); await C('[data-nudge="start"][data-dir="1"]'); await C('[data-nudge="start"][data-dir="1"]'); await C('[data-nudge="start"][data-dir="1"]');
+    ok((await T('#tStart')) === '0:00.03', 'きざみ 0.01秒で ▶ を3回 → 0.03秒', await T('#tStart'));
+    await C('#stepSeg [data-step="1"]'); await C('[data-nudge="end"][data-dir="-1"]');
+    ok((await T('#tEnd')) === '0:19.00', 'きざみ 1秒で終わりを ◀ → 19秒', await T('#tEnd'));
+    await p.click('#tStart'); await p.fill('#tStart input', '0:05.37'); await p.keyboard.press('Enter');
+    ok((await T('#tStart')) === '0:05.37' && (await T('#tLen')) === '0:13.63', '数字をタップして時刻を直接入力できる', `${await T('#tStart')} 長さ ${await T('#tLen')}`);
+    await p.click('#tLen'); await p.fill('#tLen input', '2.5'); await p.keyboard.press('Enter');
+    ok((await T('#tEnd')) === '0:07.87', '長さを入力すると終わりが決まる', await T('#tEnd'));
+    await p.click('#tEnd'); await p.fill('#tEnd input', 'abc'); await p.keyboard.press('Enter');
+    ok((await T('#tEnd')) === '0:07.87', '読めない入力では変わらない');
+    await C('[data-zoomto="start"]');
+    ok(/^5\.0倍 0:03\.37/.test(await T('#zoomLbl')), '🔍 で始まりのまわり（前後2秒）を1回で拡大', await T('#zoomLbl'));
+    // 拡大中に波形の「始」を指で動かすと細かく動く（1ピクセル ≈ 0.01秒）
+    await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(200);
+    const wb = await p.locator('#wave').boundingBox();
+    await p.mouse.move(wb.x + wb.width / 2, wb.y + 100); await p.mouse.down(); await p.mouse.move(wb.x + wb.width / 2 + 3, wb.y + 100); await p.mouse.up();
+    const moved = parseFloat((await T('#tStart')).split(':')[1]) - 5.37;
+    ok(moved > 0.015 && moved < 0.05, '拡大中は 3ピクセル動かして約0.03秒', moved.toFixed(3) + '秒');
+    await C('#zoomLbl'); ok((await T('#zoomLbl')) === '全体', '倍率の表示を押すと全体に戻る');
+    // 2本指でつまんで拡大
+    await p.evaluate(() => { const c = document.getElementById('wave'), r = c.getBoundingClientRect(), y = r.top + 30, f = (type, id, x) => c.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: 'touch' }));
+      f('pointerdown', 11, r.left + r.width * 0.4); f('pointerdown', 12, r.left + r.width * 0.6); f('pointermove', 11, r.left + r.width * 0.1); f('pointermove', 12, r.left + r.width * 0.9); f('pointerup', 11, 0); f('pointerup', 12, 0); });
+    ok(/^4\.0倍/.test(await T('#zoomLbl')), '2本指で広げると拡大（指の幅が4倍 → 4倍）', await T('#zoomLbl'));
+    await C('#resetBtn'); await C('#stepSeg [data-step="0.1"]');
     // ジャンプ：押すとその機能だけ開いて、画面に入る
     await C('#edJump [data-j="rcCard"]'); await p.waitForTimeout(900);
     const st = await p.evaluate(() => ({ rc: document.getElementById('rcCard').open, fx: document.getElementById('fxCard').open, top: document.getElementById('rcCard').getBoundingClientRect().top }));
