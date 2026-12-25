@@ -1333,6 +1333,7 @@
     st.querySelector('.ss-txt').textContent = ok ? `保存ずみ：${savedName}` : (savedSig && savedSig.b === audioBuffer ? '変更があります（まだ保存していません）' : 'まだ保存していません');
     saveBtn.textContent = ok ? '✓ 保存ずみ（もう一度保存）' : (canShareFiles ? '💾 保存' : '💾 保存する');
     const tb = document.querySelector('.tabbar button[data-go="edit"]'); if (tb) tb.classList.toggle('unsaved', unsaved);
+    try { dockRefresh(); } catch (_) {}
   }
   function showSavedPop(name, downloaded) {
     $('spName').textContent = name;
@@ -1845,6 +1846,7 @@
     if (pl.it !== it) return;
     $('plSub').textContent = `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ・ ${(it.blob.size / 1024 / 1024).toFixed(1)}MB ・ ${pl.buf.numberOfChannels > 1 ? 'ステレオ' : 'モノラル'}`;
     plUI(); plDraw();
+    plStart(0); // 開いたらすぐ再生（ボタンをもう1回押さなくていい）
   }
   function plStart(pos) {
     if (!pl.buf) return;
@@ -1910,7 +1912,7 @@
     $('plSave').disabled = !changed || !pl.buf;
     $('plA').classList.toggle('on', pl.loopA !== null); $('plB').classList.toggle('on', pl.loopB !== null);
     $('plLoop').classList.toggle('on', pl.loop); $('plLoop').disabled = pl.loopA === null || pl.loopB === null;
-    $('plLoopNote').textContent = pl.loopA === null ? '「A」「B」で区間を決めると、そこだけくり返せます' : `A ${fmtTime(pl.loopA)}${pl.loopB !== null ? ` 〜 B ${fmtTime(pl.loopB)}` : ' 〜（Bを押してね）'}`;
+    $('plLoopNote').textContent = pl.loopA === null ? '' : `A ${fmtTime(pl.loopA)}${pl.loopB !== null ? ` 〜 B ${fmtTime(pl.loopB)}` : ' 〜（Bを押してね）'}`;
     document.querySelectorAll('#plPresets button').forEach(b => { const v = Object.assign({}, PL_DEF, PL_PRESETS[b.dataset.pp].v); b.classList.toggle('on', Object.keys(PL_DEF).every(k => v[k] === pl.fx[k])); });
     plTime();
   }
@@ -1940,7 +1942,6 @@
   $('plLoopClear').addEventListener('click', () => { const p = plLoopWrap(plPos()); pl.loopA = pl.loopB = null; pl.loop = false; if (pl.node) plStart(p); plUI(); plDraw(); });
   for (const k of Object.keys(PL_DEF)) $('pl_' + k).addEventListener('input', (e) => { pl.fx[k] = +e.target.value; plApply(k === 'rate'); });
   $('plPresets').addEventListener('click', (e) => { const b = e.target.closest('[data-pp]'); if (!b) return; const old = pl.fx.rate; pl.fx = Object.assign({}, PL_DEF, PL_PRESETS[b.dataset.pp].v); plApply(old !== pl.fx.rate); vibrate(8); });
-  $('plReset').addEventListener('click', () => { const old = pl.fx.rate; pl.fx = Object.assign({}, PL_DEF); plApply(old !== 100); });
   document.querySelectorAll('#plAB button').forEach(b => b.addEventListener('click', () => { plSetBypass(b.dataset.ab === 'src'); vibrate(8); }));
   // このエフェクトで別のファイルとして保存（元のファイルはそのまま）
   $('plSave').addEventListener('click', async () => {
@@ -2851,6 +2852,7 @@
   function showTab(name) {
     tabPanels.forEach(el => el.classList.toggle('on', el.getAttribute('data-tab') === name));
     tabBtns.forEach(b => b.classList.toggle('on', b.dataset.go === name));
+    curTab = name; try { dockRefresh(); } catch (_) {}
     window.scrollTo(0, 0);
     // 表示されてから描き直す（隠れている間はキャンバスの大きさが0になるため）
     requestAnimationFrame(() => { if (audioBuffer) { peaks = null; drawWave(); } if (name === 'look') drawLookPreviews(); });
@@ -2867,7 +2869,50 @@
     $('pbCard').classList.toggle('hidden', !has);
     $('rcCard').classList.toggle('hidden', !has);
     saveCard.classList.toggle('hidden', !has);
+    try { dockRefresh(); } catch (_) {}
   }
+
+  // ---------- 操作を楽にする工夫（スクロールと手順を減らす） ----------
+  // ① 編集タブの下に、いつでも押せる「再生・元に戻す・保存」バー（下までスクロールしなくていい）
+  const edDock = $('edDock'), edJump = $('edJump');
+  let curTab = 'rec';
+  function dockRefresh() {
+    const show = curTab === 'edit' && !!audioBuffer;
+    edDock.classList.toggle('hidden', !show); edJump.classList.toggle('hidden', !audioBuffer);
+    document.body.classList.toggle('has-dock', show);
+    if (!show) return;
+    const ok = !unsaved;
+    $('dkSave').textContent = ok ? '✓ 保存ずみ' : '💾 保存';
+    $('dkSave').classList.toggle('primary', !ok);
+    $('dkUndo').disabled = !fxHist.length;
+    $('dkPlay').textContent = audioEl.paused ? '▶' : '■';
+  }
+  $('dkPlay').addEventListener('click', () => playBtn.click());
+  $('dkUndo').addEventListener('click', () => { fxUndo.click(); toast('1つ前に戻しました', 'ok'); dockRefresh(); });
+  $('dkSave').addEventListener('click', () => save());
+  setInterval(() => { if (edDock.classList.contains('hidden')) return; $('dkTime').textContent = fmtTime(nowPos()); $('dkPlay').textContent = audioEl.paused ? '▶' : '■'; $('dkUndo').disabled = !fxHist.length; }, 150);
+  // ② 編集タブの上の「ジャンプ」ボタン：押すとその機能だけ開いて、そこへ移動（ほかは自動でたたむ）
+  const ED_FOLDS = ['fxCard', 'kpCard', 'pbCard', 'rcCard'].map($);
+  ED_FOLDS.forEach(d => d.addEventListener('toggle', () => { if (d.open) ED_FOLDS.forEach(o => { if (o !== d && o.open) o.open = false; }); edJumpMark(); }));
+  function edJumpMark() { edJump.querySelectorAll('button').forEach(b => { const t = $(b.dataset.j); b.classList.toggle('on', t.tagName === 'DETAILS' && t.open); }); }
+  edJump.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-j]'); if (!b) return;
+    const t = $(b.dataset.j);
+    if (t.tagName === 'DETAILS') t.open = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => t.scrollIntoView({ block: 'start', behavior: 'smooth' })));
+    vibrate(6);
+  });
+  // ③ エフェクトは種類ごとに切り替え（長い一覧を下まで見なくていい）
+  (function fxCats() {
+    const heads = Array.from(fxCard.querySelectorAll('.fx-h')); if (!heads.length) return;
+    const bar = document.createElement('div'); bar.className = 'fx-cats'; bar.id = 'fxCats';
+    const short = { '整える': '整える', '響き': '響き', 'おもしろ': 'おもしろ', 'ボイスチェンジ': '声', '加工': '加工', '選んだ部分の音量': '音量' };
+    const saved = loadPref('fxcat', '');
+    const pick = (i) => { heads.forEach((h, k) => { h.nextElementSibling.classList.toggle('hidden', k !== i); }); bar.querySelectorAll('button').forEach((b, k) => b.classList.toggle('on', k === i)); savePref('fxcat', String(i)); };
+    heads.forEach((h, i) => { const b = document.createElement('button'); b.textContent = short[h.textContent.trim()] || h.textContent.trim(); b.addEventListener('click', () => pick(i)); bar.appendChild(b); h.classList.add('hidden'); });
+    heads[0].parentNode.insertBefore(bar, heads[0]);
+    pick(Math.min(heads.length - 1, Math.max(0, parseInt(saved, 10) || 0)));
+  })();
   $('toRecBtn').addEventListener('click', () => { showTab('rec'); recBtn.click(); });
   // ---------- 📂 音源を開いて加工する ----------
   // 音楽・前に録った音・動画の音を開く。ステレオはステレオのまま加工・保存する

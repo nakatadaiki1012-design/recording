@@ -48,9 +48,11 @@ const band = (d, f) => { let re = 0, im = 0; const n = Math.min(d.length, SR * 4
     // 名前をタップ → 画面が開く
     await C('#libList .lib-item .meta'); await p.waitForFunction(() => /モノラル/.test(document.getElementById('plSub').textContent), null, { timeout: 15000 });
     ok(!(await p.evaluate(() => document.getElementById('plSheet').classList.contains('hidden'))), 'ファイル名をタップすると再生・エフェクト画面が開く', await T('#plName'));
-    ok(/0:00\.00 \/ 0:20\.00/.test(await T('#plTime')), '長さが出る', await T('#plTime'));
-    // 再生・移動
-    await C('#plPlay'); await p.waitForTimeout(1200);
+    ok(/\/ 0:20\.00/.test(await T('#plTime')), '長さが出る', await T('#plTime'));
+    ok((await T('#plPlay')) === '⏸', '開いたらすぐ再生が始まる（もう1回押さなくていい）');
+    const fits = await p.evaluate(() => { const b = document.querySelector('.pl-body'); return [b.scrollHeight, b.clientHeight]; });
+    ok(fits[0] <= fits[1] + 1, '画面をスクロールしなくても全部の操作が見える', fits.join(' / '));
+    await C('#plToStart'); await p.waitForTimeout(1200);
     const t1 = await p.evaluate(() => parseFloat(document.getElementById('plTime').textContent.split(':')[1]));
     ok(t1 > 0.8 && t1 < 2, '再生すると時間が進む', t1 + '秒');
     await C('[data-pj="10"]'); await p.waitForTimeout(200);

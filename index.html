@@ -139,6 +139,9 @@
   </section>
 
   <!-- 2. 波形 & トリミング -->
+  <nav id="edJump" class="ed-jump hidden" data-tab="edit" aria-label="編集の機能へジャンプ">
+    <button data-j="editCard">✂ 範囲</button><button data-j="fxCard">🎚 エフェクト</button><button data-j="kpCard">🎹 キー</button><button data-j="pbCard">🎯 ベンド</button><button data-j="rcCard">🧭 レシピ</button><button data-j="saveCard">📝 名前</button>
+  </nav>
   <section id="editCard" class="card disabled hidden" data-tab="edit">
     <div class="ed-head"><h2>① 使う部分を選ぶ</h2><span id="chBadge" class="ch-badge hidden">🎧 ステレオ</span><button class="mini-open open-src">📂 開く</button></div>
     <div class="wave-wrap">
@@ -372,12 +375,11 @@
   <!-- 🎚 エフェクト -->
   <details class="card hidden fold" id="fxCard" data-tab="edit">
     <summary><h2>🎚 エフェクト</h2></summary>
-    <p class="hint" style="margin-top:0">効果をかけます。重ねがけもOK。元に戻すで取り消せます。</p>
     <div class="seg seg2" id="fxScope">
       <button data-scope="all" class="on">録音全体に</button>
       <button data-scope="sel">選んだ部分だけ</button>
     </div>
-    <label class="fx-try"><input type="checkbox" id="fxTry" checked> かける前に試聴する（最初の10秒）</label>
+    <label class="fx-try"><input type="checkbox" id="fxTry" checked> かける前に試聴（10秒）</label>
     <div id="fxTryBar" class="fx-trybar hidden">
       <div class="fx-trybar-t">🎧 <b id="fxTryName"></b> を試聴中</div>
       <div class="fx-trybar-b">
@@ -390,10 +392,11 @@
     <div class="fx-strength">
       <div class="fx-strength-top"><span>強さ</span><b id="fxSVal">50%（標準）</b></div>
       <input type="range" id="fxS" min="0" max="100" step="5" value="50" aria-label="エフェクトの強さ">
-      <div class="fx-strength-ends"><span>弱い</span><span>強い</span></div>
     </div>
-    <button class="fx btn primary utaite" data-fx="utaite" style="width:100%;margin-top:12px">✨ 歌ってみた仕上げ（おまかせで整える）</button>
-    <button class="fx btn primary utaite" data-fx="ensemble" style="width:100%;margin-top:8px">🎺 合奏を聴きやすく（吹奏楽おまかせ）</button>
+    <div class="fx-auto">
+      <button class="fx btn primary utaite" data-fx="utaite" title="おまかせで整える">✨ 歌ってみた<br>仕上げ</button>
+      <button class="fx btn primary utaite" data-fx="ensemble" title="吹奏楽おまかせ">🎺 合奏を<br>聴きやすく</button>
+    </div>
     <p class="fx-h">整える</p>
     <div class="btn-grid">
       <button class="fx" data-fx="denoise">🧹 ノイズを減らす</button>
@@ -729,6 +732,12 @@
 </div>
 
 
+<div id="edDock" class="ed-dock hidden" role="toolbar" aria-label="再生・元に戻す・保存">
+  <button id="dkPlay" class="dk-play" aria-label="再生 / 停止">▶</button>
+  <b id="dkTime" class="dk-time">0:00.00</b>
+  <button id="dkUndo" class="dk-b" aria-label="1つ前に戻す">↶ 戻す</button>
+  <button id="dkSave" class="dk-b dk-save primary">💾 保存</button>
+</div>
 <nav class="tabbar" id="tabbar">
   <button data-go="rec" class="on">
     <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4"/></svg>
@@ -807,12 +816,13 @@
 <div id="plSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="再生とエフェクト">
   <div class="sheet-bg" data-close></div>
   <div class="sheet-body pl-body">
-    <div class="sheet-head"><b>🎧 再生・エフェクト</b><button class="icon-btn" data-close aria-label="閉じる">✕</button></div>
-    <div class="pl-name" id="plName"></div>
+    <div class="sheet-head"><b class="pl-name" id="plName"></b><button class="icon-btn" data-close aria-label="閉じる">✕</button></div>
     <div class="pl-sub" id="plSub"></div>
-    <canvas id="plWave" class="pl-wave" aria-label="波形（タップ・なぞって再生位置を動かす）"></canvas>
-    <input type="range" id="plSeek" class="pl-seek" min="0" max="1" step="0.01" value="0" aria-label="再生位置">
-    <div class="pl-time" id="plTime">--:--</div>
+    <div class="pl-wave-wrap">
+      <canvas id="plWave" class="pl-wave" aria-label="波形（タップ・なぞって再生位置を動かす）"></canvas>
+      <div class="pl-time" id="plTime">--:--</div>
+    </div>
+    <input type="range" id="plSeek" class="pl-seek" min="0" max="1" step="0.01" value="0" aria-label="再生位置" tabindex="-1">
     <div class="pl-ctrl">
       <button id="plToStart" aria-label="最初へ">⏮</button>
       <button data-pj="-10" aria-label="10秒もどる">−10</button>
@@ -822,14 +832,14 @@
       <button data-pj="10" aria-label="10秒すすむ">+10</button>
     </div>
     <div class="pl-loop">
-      <button id="plA">A</button><button id="plB">B</button><button id="plLoop">🔁 くり返し</button><button id="plLoopClear">解除</button>
+      <button id="plA" aria-label="くり返しの始まり">A</button><button id="plB" aria-label="くり返しの終わり">B</button><button id="plLoop">🔁 くり返し</button><button id="plLoopClear">解除</button>
+      <span class="pl-note" id="plLoopNote"></span>
     </div>
-    <div class="pl-note" id="plLoopNote"></div>
     <div class="pl-ab-row">
       <div class="seg seg2" id="plAB"><button data-ab="src">元の音</button><button data-ab="fx" class="on">エフェクトあり</button></div>
       <div class="pl-meter" id="plMeterWrap" aria-label="音の大きさ"><i id="plMeter"></i><span><em>レベル</em><strong>音割れ</strong></span></div>
     </div>
-    <div class="pl-presets" id="plPresets"><button data-pp="flat">フラット</button><button data-pp="ensemble">🎺 合奏すっきり</button><button data-pp="hall">🏛 ホール</button><button data-pp="clear">🗣 くっきり</button><button data-pp="bass">🔊 低音しっかり</button><button data-pp="slow">🐢 ゆっくり練習</button></div>
+    <div class="pl-presets" id="plPresets"><button data-pp="flat">↺ フラット</button><button data-pp="ensemble">🎺 合奏すっきり</button><button data-pp="hall">🏛 ホール</button><button data-pp="clear">🗣 くっきり</button><button data-pp="bass">🔊 低音</button><button data-pp="slow">🐢 ゆっくり</button></div>
     <div class="pl-sls">
       <div class="pl-sl"><label for="pl_vol">🔈 音量</label><input type="range" id="pl_vol" min="-12" max="12" step="0.5"><b id="plv_vol"></b></div>
       <div class="pl-sl"><label for="pl_low">低音</label><input type="range" id="pl_low" min="-12" max="12" step="0.5"><b id="plv_low"></b></div>
@@ -838,11 +848,8 @@
       <div class="pl-sl"><label for="pl_rev">⛪ 響き</label><input type="range" id="pl_rev" min="0" max="100" step="1"><b id="plv_rev"></b></div>
       <div class="pl-sl"><label for="pl_rate">⏩ 速さ</label><input type="range" id="pl_rate" min="50" max="150" step="5"><b id="plv_rate"></b></div>
     </div>
-    <p class="pl-note hidden" id="plRateNote">速さを変えると、音の高さも一緒に変わります（聴く練習用）。</p>
-    <p class="pl-note">エフェクトはその場で聴くだけです。元のファイルは変わりません。音割れしないよう、自動でおさえています。</p>
-    <button id="plReset" class="btn" style="width:100%;margin-top:8px">↺ エフェクトをもとに戻す</button>
-    <button id="plSave" class="btn primary" style="width:100%;margin-top:8px">💾 このエフェクトで別に保存</button>
-    <div class="look-row"><button id="plEdit" class="btn">✏️ 編集画面で開く</button><button id="plShare" class="btn">📤 共有・保存</button></div>
+    <p class="pl-note hidden" id="plRateNote">速さを変えると、音の高さも一緒に変わります。</p>
+    <div class="pl-foot"><button id="plSave" class="btn primary">💾 別のファイルで保存</button><button id="plEdit" class="btn">✏️ 編集</button><button id="plShare" class="btn">📤 共有</button></div>
   </div>
 </div>
 

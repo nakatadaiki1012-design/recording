@@ -1158,3 +1158,56 @@
 .pl-sl { display: grid; grid-template-columns: 4.6em 1fr 4.2em; gap: 8px; align-items: center; font-size: .82rem; font-weight: 800; }
 .pl-sl input { width: 100%; accent-color: var(--accent); min-height: 34px; }
 .pl-sl b { text-align: right; font-variant-numeric: tabular-nums; font-size: .78rem; }
+
+/* ---- 操作を楽にする：いつでも押せるバー・ジャンプ・エフェクトの種類切り替え ---- */
+.ed-dock { position: fixed; left: 12px; right: 12px; bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 99; max-width: 536px; margin: 0 auto;
+  display: grid; grid-template-columns: 52px auto 1fr 1.3fr; gap: 8px; align-items: center; padding: 7px 8px; border-radius: 22px;
+  background: var(--tabbar); border: 1px solid var(--border); box-shadow: 0 10px 28px rgba(60,50,140,.2); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); }
+.ed-dock.hidden { display: none; }
+.ed-dock button { font: inherit; font-weight: 900; font-size: .88rem; min-height: 46px; border-radius: 15px; border: 1px solid var(--btn-b); background: var(--btn); color: var(--text); cursor: pointer; }
+.ed-dock button:disabled { opacity: .4; }
+.ed-dock .dk-play { background: var(--accent); color: #fff; border-color: transparent; font-size: 1.1rem; }
+.ed-dock .dk-save.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2, var(--accent))); color: #fff; border-color: transparent; }
+.ed-dock .dk-time { font-variant-numeric: tabular-nums; font-size: .9rem; padding: 0 2px; }
+body.has-dock { padding-bottom: calc(172px + env(safe-area-inset-bottom)); }
+[data-tab].ed-jump.on { display: flex; }
+[data-tab].ed-jump.hidden { display: none; }
+.ed-jump { position: sticky; top: 0; z-index: 60; gap: 6px; overflow-x: auto; padding: 8px 2px; margin: 0 -2px 8px; scrollbar-width: none;
+  background: linear-gradient(var(--bg) 70%, transparent); }
+.ed-jump::-webkit-scrollbar, .fx-cats::-webkit-scrollbar { display: none; }
+.ed-jump button, .fx-cats button { flex: 0 0 auto; font: inherit; font-weight: 800; font-size: .78rem; min-height: 38px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--btn-b); background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; }
+.ed-jump button.on, .fx-cats button.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+[data-tab="edit"].card { scroll-margin-top: 60px; }
+.fx-cats { display: flex; gap: 6px; overflow-x: auto; margin-top: 14px; scrollbar-width: none; }
+.fx-cats + .fx-h + .btn-grid, .fx-cats ~ .btn-grid, .fx-cats ~ .vol-row { margin-top: 10px; }
+/* 再生・エフェクト画面を1画面に収める */
+.pl-body { max-height: 96vh; padding-top: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.pl-body .sheet-head { gap: 8px; }
+.pl-name { margin-top: 0; font-size: .95rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-sub { margin-top: 0; }
+.pl-wave-wrap { position: relative; margin-top: 8px; }
+.pl-wave { height: 68px; margin-top: 0; }
+.pl-time { position: absolute; right: 8px; bottom: 6px; margin: 0; font-size: .74rem; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 85%, transparent); pointer-events: none; }
+.pl-seek { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; margin: 0; }
+.pl-ctrl button { min-height: 44px; }
+.pl-ctrl .pl-play { min-height: 50px; }
+.pl-loop { grid-template-columns: 44px 44px auto auto 1fr; margin-top: 8px; align-items: center; }
+.pl-loop button { min-height: 38px; font-size: .78rem; padding: 0 10px; }
+.pl-loop .pl-note { margin: 0; text-align: right; font-size: .66rem; }
+.pl-ab-row { margin-top: 8px; }
+.pl-ab-row .seg button { min-height: 40px; height: 40px; }
+.pl-presets { margin-top: 8px; }
+.pl-presets button { min-height: 36px; }
+.pl-sls { gap: 0; margin-top: 4px; }
+.pl-sl input { min-height: 30px; }
+.pl-foot { display: grid; grid-template-columns: 1.7fr 1fr 1fr; gap: 6px; margin-top: 8px; }
+.pl-foot .btn { min-height: 46px; font-size: .8rem; padding: 0 6px; }
+
+.fx-auto { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.fx-auto .btn { min-height: 54px; font-size: .84rem; line-height: 1.25; padding: 6px 8px; white-space: normal; }
+#fxCard .fx-strength { display: flex; align-items: center; gap: 10px; padding: 6px 12px; margin-top: 8px; }
+#fxCard .fx-strength-top { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0; font-size: .74rem; }
+#fxCard .fx-strength input { flex: 1; margin: 0; }
+#fxCard .fx-try { margin-top: 8px; }
+#fxCard #fxUndo { display: none; } /* 「戻す」は下のバーにあるので、ここには出さない */
+#fxCard .btn-grid { gap: 8px; }
